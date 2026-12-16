@@ -1,0 +1,49 @@
+/* 디자인 토큰 — EnjoyTrip Mobile v2 시안에서 추출 */
+:root {
+  /* brand */
+  --color-brand: #13786c;
+  --color-brand-strong: #0e5a51;
+  --color-brand-deep: #195e55;
+  --color-brand-soft: #e7f3ef;
+  --color-brand-tint: #cfe4dc;
+  --color-brand-focus: #9fd0c3;
+
+  /* text */
+  --color-text: #17201d;
+  --color-text-sub: #3a4540;
+  --color-text-body: #4d5853;
+  --color-text-muted: #6b7670;
+  --color-text-faint: #8b958f;
+  --color-text-hint: #9aa39e;
+
+  /* surface */
+  --color-bg-desk: #e6e9e8;
+  --color-bg: #f2f4f3;
+  --color-surface: #ffffff;
+  --color-surface-sub: #f5f7f6;
+  --color-track: #edf0ef;
+  --color-line: #e3e7e5;
+  --color-line-soft: #eef1f0;
+  --color-dash: #cbd5d0;
+
+  /* status */
+  --color-warn: #b8742a;
+  --color-danger: #b4532a;
+  --color-danger-soft: #fbefe7;
+  --color-notice-soft: #fbf2e4;
+  --color-notice-text: #7a5420;
+
+  /* radius */
+  --radius-card: 24px;
+  --radius-item: 20px;
+  --radius-thumb: 16px;
+  --radius-btn: 12px;
+  --radius-pill: 99px;
+
+  /* layout */
+  --nav-height: 60px;
+  --header-height: 56px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  --font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}

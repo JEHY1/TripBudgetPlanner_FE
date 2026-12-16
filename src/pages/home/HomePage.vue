@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import TripHeroCard from './components/TripHeroCard.vue'
+import BudgetSummaryCard from './components/BudgetSummaryCard.vue'
+import QuickActions, { type QuickAction } from './components/QuickActions.vue'
+import SavedPlaceList from './components/SavedPlaceList.vue'
+import RecentExpenseList from './components/RecentExpenseList.vue'
+import TripStageCard from './components/TripStageCard.vue'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
+import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
+import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
+import { useExpenseRows } from '@/domains/expense/composables/useExpenseRows'
+import { formatWon, toPercentWidth } from '@/shared/utils/format'
+
+const RECENT_LIMIT = 3
+
+const QUICK_ACTIONS: QuickAction[] = [
+  { key: 'record', label: '소비 기록', icon: 'plus', primary: true },
+  { key: 'explore', label: '장소 담기', icon: 'compass' },
+  { key: 'budget', label: '예산 관리', icon: 'wallet' },
+  { key: 'report', label: '중간 점검', icon: 'flag' },
+]
+
+const router = useRouter()
+const tripStore = useTripStore()
+const { trip } = storeToRefs(tripStore)
+const schedule = useTripSchedule()
+const budget = useBudgetSummary()
+const { places } = useSavedPlaces()
+const { rows } = useExpenseRows()
+
+const recentRows = computed(() => rows.value.slice(0, RECENT_LIMIT))
+
+const stage = computed(() => {
+  switch (schedule.status.value) {
+    case 'planning':
+      return { title: '여행을 준비하고 있어요', sub: '가고 싶은 장소를 담아 보세요.', action: '장소 담기', to: '/explore', tone: 'neutral' as const }
+    case 'completed':
+      return { title: '결산을 마쳤어요', sub: '리포트에서 이번 여행을 돌아보세요.', action: '리포트', to: '/report', tone: 'neutral' as const }
+    default:
+      return { title: '여행을 마쳤나요?', sub: '기록을 모아 결산 리포트를 만들어요.', action: '결산하기', to: '/report?complete=1', tone: 'brand' as const }
+  }
+})
+
+function onQuickAction(key: string) {
+  const routes: Record<string, string> = { record: '/record', explore: '/explore', budget: '/budget', report: '/report' }
+  router.push(routes[key])
+}
+</script>
+
+<template>
+  <div class="home">
+    <TripHeroCard
+      :image="trip.heroImage"
+      :day-chip="schedule.dayChip.value"
+      :region="trip.region"
+      :dates="schedule.datesLabel.value"
+      :nights="schedule.nightsLabel.value"
+    />
+
+    <BudgetSummaryCard
+      :label="budget.hero.value.label"
+      :amount="budget.hero.value.amount"
+      :line="budget.hero.value.line"
+      :color="budget.hero.value.color"
+      :rate-width="toPercentWidth(budget.rate.value)"
+      :spent-text="formatWon(budget.spent.value)"
+      :budget-text="budget.hasBudget.value ? formatWon(budget.budget.value ?? 0) : '미정'"
+      @manage="router.push('/budget')"
+    />
+
+    <QuickActions :actions="QUICK_ACTIONS" @select="onQuickAction" />
+
+    <SavedPlaceList
+      :places="places"
+      @more="router.push('/explore')"
+      @detail="router.push({ query: { sheet: 'place', id: $event } })"
+      @toggle-visit="tripStore.toggleVisited($event, schedule.today)"
+    />
+
+    <RecentExpenseList
+      :rows="recentRows"
+      :total="rows.length"
+      @all="router.push('/history')"
+      @select="router.push({ path: '/record', query: { id: $event } })"
+    />
+
+    <TripStageCard
+      :title="stage.title"
+      :sub="stage.sub"
+      :action="stage.action"
+      :tone="stage.tone"
+      @action="router.push(stage.to)"
+    />
+
+    <p class="footnote">
+      EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아닙니다.
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.home {
+  padding: 4px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.footnote {
+  text-align: center;
+  font-size: 11px;
+  color: var(--color-text-hint);
+  padding: 8px 0 0;
+  line-height: 1.6;
+}
+</style>

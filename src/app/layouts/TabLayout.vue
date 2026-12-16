@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import AppTopBar from '@/shared/components/layout/AppTopBar.vue'
+import BottomNav, { type NavItem } from '@/shared/components/layout/BottomNav.vue'
+import TripSwitcherSheet from '@/domains/trip/components/TripSwitcherSheet.vue'
+import PlaceDetailSheet from '@/domains/place/components/PlaceDetailSheet.vue'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
+import { formatWon } from '@/shared/utils/format'
+
+const NAV_ITEMS: NavItem[] = [
+  { key: 'home', label: '홈', icon: 'home', to: '/' },
+  { key: 'explore', label: '탐색', icon: 'compass', to: '/explore' },
+  { key: 'history', label: '내역', icon: 'list', to: '/history' },
+  { key: 'report', label: '리포트', icon: 'chart', to: '/report' },
+]
+
+const route = useRoute()
+const router = useRouter()
+const { trip, current } = storeToRefs(useTripStore())
+const { allocated } = useBudgetSummary()
+
+const activeKey = computed(() => String(route.name ?? 'home'))
+
+/* 바텀시트는 쿼리(?sheet=...)로 열어 뒤로가기로 닫히게 한다 */
+const sheet = computed(() => route.query.sheet as string | undefined)
+const sheetPlaceId = computed(() => route.query.id as string | undefined)
+function closeSheet() {
+  if (window.history.state?.back) router.back()
+  else router.replace({ query: {} })
+}
+
+const showPlanBar = computed(() => activeKey.value === 'explore' && current.value.places.length > 0 && !sheet.value)
+
+/* 탭 전환 시 스크롤 위치 초기화 */
+const scrollRef = ref<HTMLElement | null>(null)
+watch(
+  () => route.name,
+  () => scrollRef.value?.scrollTo({ top: 0 }),
+)
+</script>
+
+<template>
+  <div class="tab-layout">
+    <div ref="scrollRef" class="scroll no-scrollbar" :class="{ 'with-plan-bar': showPlanBar }">
+      <AppTopBar :title="trip.name" @title-click="router.push({ query: { sheet: 'trips' } })" @add="router.push('/trips/new')" />
+      <RouterView />
+    </div>
+
+    <div v-if="showPlanBar" class="plan-bar">
+      <span class="ellipsis">담은 장소 <b>{{ current.places.length }}곳</b> · 배정 {{ formatWon(allocated) }}</span>
+      <button type="button" @click="router.push('/budget')">예산 보기</button>
+    </div>
+
+    <BottomNav :items="NAV_ITEMS" :active-key="activeKey" center-label="소비 기록하기" @center="router.push('/record')" />
+
+    <TripSwitcherSheet v-if="sheet === 'trips'" @close="closeSheet" @create="router.replace('/trips/new')" />
+    <PlaceDetailSheet
+      v-else-if="sheet === 'place' && sheetPlaceId"
+      :attraction-id="sheetPlaceId"
+      @close="closeSheet"
+      @record="router.replace({ path: '/record', query: { place: $event } })"
+    />
+  </div>
+</template>
+
+<style scoped>
+.tab-layout {
+  position: absolute;
+  inset: 0;
+}
+.scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 24px);
+}
+.scroll.with-plan-bar {
+  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 92px);
+}
+
+.plan-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--nav-height) + var(--safe-bottom) + 8px);
+  z-index: 25;
+  background: var(--color-text);
+  color: #fff;
+  border-radius: 18px;
+  padding: 8px 8px 8px 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  animation: etFade 0.2s;
+}
+.plan-bar span {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+.plan-bar button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-btn);
+  background: var(--color-brand);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+}
+</style>

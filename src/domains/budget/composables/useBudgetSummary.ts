@@ -1,0 +1,52 @@
+import { computed } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
+import { formatWon } from '@/shared/utils/format'
+
+/** 예산·소비 요약 (홈 히어로 카드, 리포트 공통) */
+export function useBudgetSummary() {
+  const { current, trip } = storeToRefs(useTripStore())
+  const { remainingDays, status } = useTripSchedule()
+
+  const spent = computed(() => current.value.expenses.reduce((sum, e) => sum + e.amount, 0))
+  const budget = computed(() => trip.value.budget)
+  const hasBudget = computed(() => budget.value != null && budget.value > 0)
+  const remaining = computed(() => (budget.value ?? 0) - spent.value)
+  const isOver = computed(() => hasBudget.value && remaining.value < 0)
+  const rate = computed(() => (hasBudget.value ? spent.value / (budget.value as number) : 0))
+
+  /** 장소별 + 공통 비용 계획 합계 */
+  const allocated = computed(
+    () =>
+      current.value.places.reduce((s, p) => s + p.plannedCost, 0) +
+      Object.values(current.value.commonPlans).reduce((s, v) => s + v, 0),
+  )
+
+  const hero = computed(() => {
+    if (!hasBudget.value) {
+      return {
+        label: '지금까지 쓴 돈',
+        amount: formatWon(spent.value),
+        line: '예산을 정하면 하루에 쓸 수 있는 돈을 알려드려요.',
+        color: 'var(--color-text)',
+      }
+    }
+    if (isOver.value) {
+      return {
+        label: '계획보다 더 쓴 금액',
+        amount: formatWon(-remaining.value),
+        line: '괜찮아요. 남은 일정은 예산 관리에서 다시 나눠볼 수 있어요.',
+        color: 'var(--color-warn)',
+      }
+    }
+    const days = remainingDays.value
+    const line =
+      status.value === 'completed' || days === 0
+        ? '여행을 잘 마쳤어요. 결산 리포트에서 돌아보세요.'
+        : `남은 ${days}일 동안 하루 ${formatWon(Math.floor(remaining.value / days))}씩 쓸 수 있어요.`
+    return { label: '남은 예산', amount: formatWon(remaining.value), line, color: 'var(--color-brand)' }
+  })
+
+  return { spent, budget, hasBudget, remaining, isOver, rate, allocated, hero }
+}

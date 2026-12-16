@@ -1,0 +1,108 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import AppIcon from '@/shared/components/icon/AppIcon.vue'
+
+defineProps<{
+  title: string
+  subtitle?: string
+}>()
+const emit = defineEmits<{ close: [] }>()
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+</script>
+
+<template>
+  <Teleport defer to="#overlay-root">
+  <div class="backdrop" @click="emit('close')" />
+  <section class="sheet" role="dialog" aria-modal="true" :aria-label="title">
+    <header class="head">
+      <div class="titles">
+        <h2>{{ title }}</h2>
+        <p v-if="subtitle" class="subtitle">{{ subtitle }}</p>
+      </div>
+      <button type="button" class="close" aria-label="닫기" @click="emit('close')">
+        <AppIcon name="close" :size="22" :stroke-width="2" />
+      </button>
+    </header>
+    <div class="body no-scrollbar">
+      <slot />
+    </div>
+    <footer v-if="$slots.footer" class="foot">
+      <slot name="footer" />
+    </footer>
+  </section>
+  </Teleport>
+</template>
+
+<style scoped>
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  background: rgba(10, 20, 17, 0.5);
+  animation: etFade 0.2s;
+}
+.sheet {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(8px + var(--safe-bottom));
+  z-index: 81;
+  max-height: calc(100% - 40px);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border-radius: 28px;
+  animation: etUp 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  overflow: hidden;
+}
+.head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 20px 10px 8px 22px;
+}
+.titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+}
+h2 {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+}
+.subtitle {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-faint);
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 22px 12px;
+}
+.foot {
+  flex: none;
+  padding: 4px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+</style>

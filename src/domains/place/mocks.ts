@@ -1,0 +1,88 @@
+import type { Attraction } from './types'
+
+/** TourAPI 를 가정한 가상 관광지 목록 (시연용) */
+export const ATTRACTIONS: Attraction[] = [
+  {
+    id: 'bulguksa',
+    region: '경주',
+    type: '역사·문화',
+    name: '불국사',
+    description: '고즈넉한 사찰을 천천히 거닐며 경주의 시간을 만나는 여행.',
+    image: '/images/places/bulguksa.jpg',
+    address: '경상북도 경주시 불국로 385',
+  },
+  {
+    id: 'hwangnidan',
+    region: '경주',
+    type: '거리·맛집',
+    name: '황리단길',
+    description: '한옥 골목 사이로 카페와 음식점을 둘러보는 산책.',
+    image: '/images/places/hwangnidan.jpg',
+    address: '경북 경주시 포석로 1080',
+  },
+  {
+    id: 'donggung',
+    region: '경주',
+    type: '역사·문화',
+    name: '동궁과 월지',
+    description: '연못에 비친 전각과 함께 경주의 저녁을 걸어보세요.',
+    image: '/images/places/donggung.jpg',
+    address: '경북 경주시 원화로 102',
+  },
+  {
+    id: 'cheomseongdae',
+    region: '경주',
+    type: '역사·문화',
+    name: '첨성대',
+    description: '경주의 역사 풍경을 가까이에서 만나는 장소.',
+    image: '/images/places/cheomseongdae.jpg',
+    address: '경상북도 경주시 인왕동',
+  },
+  {
+    id: 'bomun',
+    region: '경주',
+    type: '자연·산책',
+    name: '보문호',
+    description: '호수 주변을 천천히 걸으며 쉬어가는 시간.',
+    image: '/images/places/bomun.jpg',
+    address: '경북 경주시 신평동',
+  },
+  {
+    id: 'gyeongbokgung',
+    region: '서울',
+    type: '역사·문화',
+    name: '경복궁',
+    description: '조선의 법궁을 거닐며 수문장 교대식을 만나보세요.',
+    image: null,
+    address: '서울 종로구 사직로 161',
+  },
+  {
+    id: 'ikseondong',
+    region: '서울',
+    type: '거리·맛집',
+    name: '익선동 한옥거리',
+    description: '좁은 한옥 골목 사이 개성 있는 가게가 모여 있어요.',
+    image: null,
+    address: '서울 종로구 익선동',
+  },
+  {
+    id: 'gyeongpo',
+    region: '강릉',
+    type: '자연·산책',
+    name: '경포해변',
+    description: '탁 트인 동해 바다와 소나무 숲길을 함께 즐겨요.',
+    image: null,
+    address: '강원 강릉시 창해로 514',
+  },
+  {
+    id: 'anmok',
+    region: '강릉',
+    type: '거리·맛집',
+    name: '안목해변 카페거리',
+    description: '바다를 보며 커피 한 잔, 강릉의 대표 카페거리.',
+    image: null,
+    address: '강원 강릉시 창해로14번길',
+  },
+]
+
+export const REGIONS = ['경주', '서울', '강릉'] as const

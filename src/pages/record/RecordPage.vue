@@ -1,0 +1,332 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
+import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
+import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
+import ChipButton from '@/shared/components/form/ChipButton.vue'
+import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
+import TargetOptionItem from './components/TargetOptionItem.vue'
+import { useRecordForm } from './composables/useRecordForm'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import { useToast } from '@/shared/composables/useToast'
+
+const QUICK_ADDS = [
+  { label: '+5천', value: 5_000 },
+  { label: '+1만', value: 10_000 },
+  { label: '+5만', value: 50_000 },
+  { label: '+10만', value: 100_000 },
+]
+
+const route = useRoute()
+const router = useRouter()
+const tripStore = useTripStore()
+const { trip } = storeToRefs(tripStore)
+const toast = useToast()
+
+const form = useRecordForm({
+  expenseId: route.query.id as string | undefined,
+  placeId: route.query.place as string | undefined,
+})
+const { amountInput } = form
+
+const step = ref<1 | 2>(form.isEdit ? 2 : 1)
+
+const targetLine = computed(() => (form.selectedPlace.value ? `${form.selectedPlace.value.attraction.name}에서` : trip.value.name))
+
+function leave() {
+  if (window.history.state?.back) router.back()
+  else router.replace('/')
+}
+
+function onBack() {
+  if (step.value === 2 && !form.isEdit) step.value = 1
+  else leave()
+}
+
+function onSave() {
+  const id = form.save()
+  if (!id) return
+  if (form.isEdit) {
+    toast.show('기록을 수정했어요.')
+    leave()
+  } else {
+    router.replace({ path: '/done', query: { type: 'record', id } })
+  }
+}
+
+const confirmDelete = ref(false)
+function deleteExpense() {
+  if (!form.editingExpense) return
+  tripStore.deleteExpense(form.editingExpense.id)
+  confirmDelete.value = false
+  toast.show('기록을 삭제했어요.')
+  leave()
+}
+</script>
+
+<template>
+  <FullScreenLayout>
+    <SubPageHeader :back-icon="step === 1 ? 'close' : 'back'" :back-label="step === 1 ? '닫기' : '뒤로'" @back="onBack">
+      <span class="header-text">{{ form.isEdit ? '기록 수정' : '소비 기록' }}</span>
+      <button v-if="form.isEdit" type="button" class="delete" @click="confirmDelete = true">삭제</button>
+    </SubPageHeader>
+
+    <!-- STEP 1. 금액 -->
+    <template v-if="step === 1">
+      <div class="step1">
+        <p class="target-line">{{ targetLine }}</p>
+        <h2>얼마를 썼나요?</h2>
+        <div class="amount ellipsis" :class="{ empty: amountInput.amount.value === 0 }">{{ amountInput.text.value }}</div>
+        <p class="hint">{{ form.hint.value }}</p>
+        <div class="spacer" />
+        <div class="quick no-scrollbar">
+          <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="amountInput.add(q.value)">{{ q.label }}</button>
+        </div>
+      </div>
+      <NumberKeypad class="keypad" @press="amountInput.press" />
+      <div class="bottom">
+        <button type="button" class="primary" :disabled="amountInput.amount.value === 0" @click="step = 2">다음</button>
+      </div>
+    </template>
+
+    <!-- STEP 2. 장소 · 유형 · 날짜 · 메모 -->
+    <template v-else>
+      <div class="step2 no-scrollbar">
+        <button type="button" class="amount-summary" @click="step = 1">
+          <b>{{ amountInput.text.value }}</b><span>금액 수정</span>
+        </button>
+
+        <div class="group">
+          <h3>어디에 썼나요?</h3>
+          <TargetOptionItem
+            v-for="t in form.targetOptions.value"
+            :key="t.key"
+            :option="t"
+            :selected="form.targetKey.value === t.key"
+            @select="form.selectTarget(t.target)"
+          />
+        </div>
+
+        <div class="group">
+          <h3>소비 유형</h3>
+          <div class="cats">
+            <ChipButton
+              v-for="c in CATEGORY_ORDER"
+              :key="c"
+              tone="brand"
+              :selected="form.category.value === c"
+              class="cat"
+              @click="form.category.value = c"
+            >
+              {{ EXPENSE_CATEGORIES[c].label }}
+            </ChipButton>
+          </div>
+        </div>
+
+        <div class="fields">
+          <label>날짜<input v-model="form.date.value" type="date" :max="form.today" /></label>
+          <label>메모<input v-model="form.memo.value" maxlength="500" placeholder="기억하고 싶은 내용 (선택)" /></label>
+        </div>
+        <p v-if="form.outOfRange.value" class="note">여행 기간 외 소비로 전체 결산에 포함돼요.</p>
+        <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
+      </div>
+      <div class="bottom bordered">
+        <button type="button" class="primary" @click="onSave">{{ form.isEdit ? '수정 완료' : '기록하기' }}</button>
+      </div>
+    </template>
+
+    <BottomSheet v-if="confirmDelete" title="이 기록을 삭제할까요?" subtitle="삭제한 기록은 되돌릴 수 없어요." @close="confirmDelete = false">
+      <template #footer>
+        <button type="button" class="primary danger" @click="deleteExpense">삭제하기</button>
+        <button type="button" class="secondary" @click="confirmDelete = false">취소</button>
+      </template>
+    </BottomSheet>
+  </FullScreenLayout>
+</template>
+
+<style scoped>
+.header-text {
+  flex: 1;
+  font-size: 15px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+.delete {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-danger);
+}
+
+.step1 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 24px 0;
+}
+.target-line {
+  font-size: 15px;
+  color: var(--color-brand);
+  font-weight: 600;
+}
+h2 {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  margin-top: 2px;
+}
+.amount {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -1.4px;
+  margin-top: 20px;
+}
+.amount.empty {
+  color: #c3cbc7;
+}
+.hint {
+  font-size: 14px;
+  color: var(--color-text-faint);
+  margin-top: 6px;
+}
+.spacer {
+  flex: 1;
+}
+.quick {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 0 -24px;
+  padding: 0 24px 8px;
+}
+.quick button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-sub);
+}
+.keypad {
+  flex: none;
+  padding: 0 8px;
+}
+.bottom {
+  flex: none;
+  padding: 8px 16px calc(12px + var(--safe-bottom));
+}
+.bottom.bordered {
+  border-top: 1px solid #f0f2f1;
+}
+.primary {
+  width: 100%;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--color-brand);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+}
+.primary:disabled {
+  opacity: 0.35;
+}
+.primary.danger {
+  background: var(--color-danger);
+  height: 52px;
+  font-size: 16px;
+}
+.secondary {
+  width: 100%;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--color-bg);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.step2 {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.amount-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+}
+.amount-summary b {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -1.1px;
+}
+.amount-summary span {
+  font-size: 14px;
+  color: var(--color-brand);
+  font-weight: 600;
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+.cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.cat:not(.selected) {
+  background: var(--color-bg);
+}
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.fields input {
+  height: 52px;
+  border: 0;
+  border-radius: 14px;
+  padding: 0 14px;
+  background: var(--color-bg);
+  font-size: 16px;
+  font-weight: 500;
+  width: 100%;
+}
+.note {
+  font-size: 13px;
+  color: var(--color-text-faint);
+  margin-top: -8px;
+}
+.error {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+</style>
