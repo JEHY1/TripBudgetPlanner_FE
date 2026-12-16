@@ -2,7 +2,7 @@
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 
 defineProps<{ title: string }>()
-const emit = defineEmits<{ titleClick: []; add: [] }>()
+const emit = defineEmits<{ titleClick: []; account: []; add: [] }>()
 </script>
 
 <template>
@@ -11,6 +11,7 @@ const emit = defineEmits<{ titleClick: []; add: [] }>()
       <span class="title-text ellipsis">{{ title }}</span>
       <AppIcon name="chevronDown" :size="18" :stroke-width="2" class="chevron" />
     </button>
+    <button type="button" class="account-btn" @click="emit('account')">계정</button>
     <button type="button" class="icon-btn" aria-label="새 여행 만들기" @click="emit('add')">
       <AppIcon name="plus" :size="22" :stroke-width="1.8" />
     </button>
@@ -55,5 +56,13 @@ const emit = defineEmits<{ titleClick: []; add: [] }>()
   display: grid;
   place-items: center;
   color: var(--color-text);
+}
+.account-btn {
+  flex: none;
+  min-height: 40px;
+  padding: 0 8px;
+  color: var(--color-brand-strong);
+  font-size: 13px;
+  font-weight: 700;
 }
 </style>

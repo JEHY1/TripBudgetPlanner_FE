@@ -45,7 +45,12 @@ watch(
 <template>
   <div class="tab-layout">
     <div ref="scrollRef" class="scroll no-scrollbar" :class="{ 'with-plan-bar': showPlanBar }">
-      <AppTopBar :title="trip.name" @title-click="router.push({ query: { sheet: 'trips' } })" @add="router.push('/trips/new')" />
+      <AppTopBar
+        :title="trip.name"
+        @title-click="router.push({ query: { sheet: 'trips' } })"
+        @account="router.push('/account')"
+        @add="router.push('/trips/new')"
+      />
       <RouterView />
     </div>
 
