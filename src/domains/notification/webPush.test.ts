@@ -53,7 +53,10 @@ function fakeSubscription(endpoint = 'https://fcm.googleapis.com/fcm/send/abc') 
     endpoint,
     options: { applicationServerKey: base64UrlToUint8Array(VAPID_KEY).buffer, userVisibleOnly: true },
     toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: 'p256dh-key', auth: 'auth-key' } }),
-    unsubscribe: vi.fn(async () => true),
+    unsubscribe: vi.fn(async () => {
+      calls.push({ method: 'UNSUBSCRIBE', path: endpoint, body: undefined })
+      return true
+    }),
   }
 }
 
@@ -196,7 +199,7 @@ describe('웹 푸시 켜기', () => {
 })
 
 describe('웹 푸시 끄기·로그아웃', () => {
-  it('토글을 끄면 webPushEnabled false 저장 후 unsubscribe와 DELETE를 한다', async () => {
+  it('토글을 끄면 D22 순서(unsubscribe → DELETE → webPushEnabled false 저장)로 호출한다', async () => {
     const subscription = fakeSubscription()
     const browser = mockBrowser({ permission: 'granted', subscription })
     browser.storage.set(PUSH_SUBSCRIPTION_ID_KEY, '77')
@@ -211,16 +214,48 @@ describe('웹 푸시 끄기·로그아웃', () => {
     await store.disable()
 
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'UNSUBSCRIBE https://fcm.googleapis.com/fcm/send/abc',
+      'DELETE /users/me/push-subscriptions/77',
       'GET /users/me/notification-preferences',
       'PUT /users/me/notification-preferences',
-      'DELETE /users/me/push-subscriptions/77',
     ])
-    expect(calls[1].body).toMatchObject({ webPushEnabled: false })
+    expect(calls[3].body).toEqual({
+      dailyReportInAppEnabled: true,
+      budget80Enabled: true,
+      budgetExceededEnabled: false,
+      dailyTargetExceededEnabled: true,
+      webPushEnabled: false,
+    })
     expect(subscription.unsubscribe).toHaveBeenCalledTimes(1)
+    expect(store.subscriptionId).toBeNull()
+    expect(browser.storage.has(PUSH_SUBSCRIPTION_ID_KEY)).toBe(false)
+  })
+
+  it('토글을 끌 때 DELETE가 404면 이미 해제된 것으로 보고 설정 저장까지 계속한다', async () => {
+    const subscription = fakeSubscription()
+    const browser = mockBrowser({ permission: 'granted', subscription })
+    browser.storage.set(PUSH_SUBSCRIPTION_ID_KEY, '77')
+    mockFetch((call) => {
+      if (call.path === '/users/me/notification-preferences' && call.method === 'GET') return json(200, { ...PREFERENCES, webPushEnabled: true })
+      if (call.path === '/users/me/notification-preferences') return json(200, { ...PREFERENCES, ...(call.body as object) })
+      if (call.method === 'DELETE') return problem(404, 'RESOURCE_NOT_FOUND')
+      return undefined
+    })
+    const store = useWebPushStore()
+
+    await expect(store.disable()).resolves.toBeUndefined()
+
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'UNSUBSCRIBE https://fcm.googleapis.com/fcm/send/abc',
+      'DELETE /users/me/push-subscriptions/77',
+      'GET /users/me/notification-preferences',
+      'PUT /users/me/notification-preferences',
+    ])
+    expect(calls[3].body).toMatchObject({ webPushEnabled: false })
     expect(store.subscriptionId).toBeNull()
   })
 
-  it('로그아웃 때 unsubscribe 후 DELETE하고 로그아웃 요청을 보낸다', async () => {
+  it('로그아웃 때 unsubscribe → DELETE 후 로그아웃 요청만 보내고 webPushEnabled는 바꾸지 않는다', async () => {
     const subscription = fakeSubscription()
     const browser = mockBrowser({ permission: 'granted', subscription })
     browser.storage.set(PUSH_SUBSCRIPTION_ID_KEY, '77')
@@ -236,9 +271,11 @@ describe('웹 푸시 끄기·로그아웃', () => {
 
     expect(subscription.unsubscribe).toHaveBeenCalledTimes(1)
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'UNSUBSCRIBE https://fcm.googleapis.com/fcm/send/abc',
       'DELETE /users/me/push-subscriptions/77',
       'POST /auth/logout',
     ])
+    expect(calls.some((call) => call.path === '/users/me/notification-preferences')).toBe(false)
     expect(browser.storage.has(PUSH_SUBSCRIPTION_ID_KEY)).toBe(false)
     expect(auth.user).toBeNull()
   })
@@ -258,6 +295,7 @@ describe('웹 푸시 끄기·로그아웃', () => {
       'DELETE /users/me/push-subscriptions/77',
       'POST /auth/logout',
     ])
+    expect(calls.some((call) => call.path === '/users/me/notification-preferences')).toBe(false)
     expect(auth.user).toBeNull()
   })
 
@@ -273,6 +311,7 @@ describe('웹 푸시 끄기·로그아웃', () => {
     await expect(useWebPushStore().unsubscribeAndDelete()).resolves.toBe(true)
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
       'PUT /users/me/push-subscriptions',
+      'UNSUBSCRIBE https://fcm.googleapis.com/fcm/send/abc',
       'DELETE /users/me/push-subscriptions/78',
     ])
   })
