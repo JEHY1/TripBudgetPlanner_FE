@@ -4,7 +4,13 @@ import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { ApiError, setAccessToken } from '@/shared/api/client'
 import { getAttraction } from '@/domains/trip/api'
-import { ATTRACTION_UNAVAILABLE_MESSAGE, isAddPlaceAttractionGone, isAttractionGoneError } from './unavailable'
+import {
+  ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE,
+  ATTRACTION_UNAVAILABLE_MESSAGE,
+  classifyAddPlaceNotFound,
+  isAttractionGoneError,
+} from './unavailable'
+import type { TripDto } from '@/domains/trip/api'
 import { useAttractionCatalogStore } from './stores/attractionCatalogStore'
 import { useSavedPlaces } from './composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
@@ -37,11 +43,20 @@ describe('비활성 관광지 404(D14)', () => {
     expect(isAttractionGoneError(new Error('x'))).toBe(false)
   })
 
-  it('담기 404는 여행이 목록에 남아 있을 때만 관광지 비활성으로 본다', () => {
+  it('담기 404는 여행 목록 재조회에 성공하고 여행이 남아 있을 때만 관광지 비활성으로 본다', () => {
     const error = new ApiError(404, 'RESOURCE_NOT_FOUND')
-    expect(isAddPlaceAttractionGone(error, true)).toBe(true)
-    expect(isAddPlaceAttractionGone(error, false)).toBe(false)
-    expect(isAddPlaceAttractionGone(new ApiError(409, 'TRIP_COMPLETED'), true)).toBe(false)
+    expect(classifyAddPlaceNotFound(error, { tripListRefreshed: true, tripStillListed: true })).toBe('attraction-gone')
+    expect(classifyAddPlaceNotFound(error, { tripListRefreshed: true, tripStillListed: false })).toBe('trip-gone')
+    expect(classifyAddPlaceNotFound(new ApiError(409, 'TRIP_COMPLETED'), { tripListRefreshed: true, tripStillListed: true })).toBe(null)
+  })
+
+  it('담기 404 뒤 여행 목록 재조회에 실패하면 원인을 알 수 없음(unknown)으로 본다', () => {
+    const error = new ApiError(404, 'RESOURCE_NOT_FOUND')
+    // 재조회 실패 시 목록이 예전 그대로라 여행이 남아 있어 보여도 비활성으로 단정하지 않는다.
+    expect(classifyAddPlaceNotFound(error, { tripListRefreshed: false, tripStillListed: true })).toBe('unknown')
+    expect(classifyAddPlaceNotFound(error, { tripListRefreshed: false, tripStillListed: false })).toBe('unknown')
+    expect(ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE).toContain('다시 시도')
+    expect(ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE).not.toContain('더 이상 제공되지 않는')
   })
 
   it('비활성 표시는 목록 새로고침 신호(revision)를 올리고 다시 검색되면 풀린다', () => {
@@ -98,5 +113,76 @@ describe('비활성 관광지 404(D14)', () => {
     expect(useAttractionCatalogStore().isUnavailable('gone-1')).toBe(false)
     const { places } = useSavedPlaces()
     expect(places.value[0]?.attraction.name).toBe('저장 당시 이름')
+  })
+})
+
+const tripDto: TripDto = {
+  id: 'trip-1',
+  name: '여행',
+  regionId: null,
+  startDate: '2026-12-20',
+  endDate: '2026-12-22',
+  budget: null,
+  initialBudget: null,
+  status: 'PLANNING',
+  completedAt: null,
+  version: 3,
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+async function addPlaceWith(tripsResponse: () => Response) {
+  setAccessToken('access-token')
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/trips/trip-1/places') && init?.method === 'POST') return notFound()
+      if (/\/trips\?page=/.test(url)) return tripsResponse()
+      return json({})
+    }),
+  )
+  const trips = useTripStore()
+  trips.setOwner('user-1')
+  trips.workspaces.push({
+    trip: { ...tripDto, region: null },
+    places: [],
+    removedPlaces: [],
+    expenses: [],
+    expensesError: null,
+    pendingLocalExpenses: [],
+    budget: null,
+    budgetError: null,
+  } as unknown as (typeof trips.workspaces)[number])
+  trips.currentId = 'trip-1'
+  const failure = await trips.addPlace('gone-1', crypto.randomUUID()).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(ApiError)
+  return { trips, failure }
+}
+
+describe('담기 404 뒤 여행 목록 재조회', () => {
+  it('재조회에 성공하면 원인을 판단할 수 있다(비활성 관광지)', async () => {
+    const { trips, failure } = await addPlaceWith(() => json([tripDto]))
+    expect(trips.isTripListUnverifiedAfter(failure)).toBe(false)
+    expect(
+      classifyAddPlaceNotFound(failure, {
+        tripListRefreshed: !trips.isTripListUnverifiedAfter(failure),
+        tripStillListed: trips.trips.some((t) => t.id === 'trip-1'),
+      }),
+    ).toBe('attraction-gone')
+  })
+
+  it('재조회에 실패하면 원인을 알 수 없음으로 표시해 비활성으로 판정하지 않는다', async () => {
+    const { trips, failure } = await addPlaceWith(() => new Response(null, { status: 503 }))
+    expect(trips.isTripListUnverifiedAfter(failure)).toBe(true)
+    // 실패 전 목록이 그대로 남아 있어도 unknown이다.
+    expect(trips.trips.some((t) => t.id === 'trip-1')).toBe(true)
+    expect(
+      classifyAddPlaceNotFound(failure, {
+        tripListRefreshed: !trips.isTripListUnverifiedAfter(failure),
+        tripStillListed: true,
+      }),
+    ).toBe('unknown')
   })
 })

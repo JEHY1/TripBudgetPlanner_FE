@@ -742,15 +742,30 @@ export const useTripStore = defineStore('trip', () => {
   }
 
   /** 쓰기 실패 뒤 화면 상태를 맞춘다. 원래 오류는 호출한 쪽에서 다시 던진다. */
+  /** 404 뒤 여행 목록 재조회에 실패한(또는 건너뛴) 오류. 화면이 404 원인을 단정하지 않게 한다. */
+  const tripListUnverifiedErrors = new WeakSet<object>()
+
   async function recoverFromWriteError(error: unknown, requestOwner: string) {
-    if (ownerId !== requestOwner) return
+    const markUnverified = () => {
+      if (tripMayBeGone(error) && typeof error === 'object' && error !== null) tripListUnverifiedErrors.add(error)
+    }
+    if (ownerId !== requestOwner) {
+      markUnverified()
+      return
+    }
     reportMissingPrecondition(error)
     try {
       if (tripMayBeGone(error)) await refreshTripList()
       else if (needsRefresh(error)) await refreshCurrent()
     } catch {
-      // 새로고침 실패는 원래 오류 안내로 충분하다.
+      // 새로고침 실패는 원래 오류 안내로 충분하다. 다만 404는 원인을 알 수 없다고 표시해 둔다.
+      markUnverified()
     }
+  }
+
+  /** 쓰기 404 뒤 여행 목록을 다시 불러오지 못했으면 true (여행이 남아 있는지 알 수 없음). */
+  function isTripListUnverifiedAfter(error: unknown) {
+    return typeof error === 'object' && error !== null && tripListUnverifiedErrors.has(error)
   }
 
   async function updateTrip(input: TripUpdateInput) {
@@ -1265,6 +1280,7 @@ export const useTripStore = defineStore('trip', () => {
   }
 
   return {
+    isTripListUnverifiedAfter,
     workspaces,
     current,
     trip,

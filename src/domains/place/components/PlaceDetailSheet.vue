@@ -15,7 +15,12 @@ import { toAttraction } from '../mappers'
 import type { Attraction } from '../types'
 import { ApiError } from '@/shared/api/client'
 import { useAttractionCatalogStore } from '../stores/attractionCatalogStore'
-import { ATTRACTION_UNAVAILABLE_MESSAGE, isAddPlaceAttractionGone, isAttractionGoneError } from '../unavailable'
+import {
+  ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE,
+  ATTRACTION_UNAVAILABLE_MESSAGE,
+  classifyAddPlaceNotFound,
+  isAttractionGoneError,
+} from '../unavailable'
 
 const COST_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: '미정', value: null },
@@ -147,11 +152,22 @@ async function addToTrip() {
     emit('close')
   } catch (cause) {
     // 404 뒤 스토어가 여행 목록을 새로 불러온다. 여행이 남아 있으면 비활성 관광지(D14)다.
-    if (!saved.value && isAddPlaceAttractionGone(cause, tripStore.trips.some((t) => t.id === tripId))) {
+    const notFound = saved.value
+      ? null
+      : classifyAddPlaceNotFound(cause, {
+          tripListRefreshed: !tripStore.isTripListUnverifiedAfter(cause),
+          tripStillListed: tripStore.trips.some((t) => t.id === tripId),
+        })
+    if (notFound === 'attraction-gone') {
       addIdempotency = null
       catalog.markUnavailable(item.id)
       toast.show(`${ATTRACTION_UNAVAILABLE_MESSAGE} 목록을 새로 불러왔어요.`)
       emit('close')
+      return
+    }
+    if (notFound === 'unknown') {
+      // 여행 목록을 다시 불러오지 못해 원인을 알 수 없다: 비활성 표시·목록 새로고침 없이 다시 시도를 안내한다.
+      error.value = ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE
       return
     }
     if (saved.value) {
