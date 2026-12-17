@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import { ApiError } from '@/shared/api/client'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
+import type { NotificationPreferencesInput } from '@/domains/notification/api'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -77,6 +80,50 @@ async function logout() {
   }
 }
 
+/* 알림 설정: 켜고 끌 때마다 전체 값을 PUT (timeZone은 읽기 전용이라 보내지 않음) */
+const notificationStore = useNotificationStore()
+const { preferences } = storeToRefs(notificationStore)
+const preferencesError = ref(false)
+const preferencesSaving = ref(false)
+const PREFERENCE_ITEMS: Array<{ key: keyof NotificationPreferencesInput; label: string; sub: string }> = [
+  { key: 'dailyReportInAppEnabled', label: '일일 소비 리포트', sub: '여행 중 매일 23시에 그날의 소비를 정리해 드려요.' },
+  { key: 'budget80Enabled', label: '예산 80% 사용', sub: '전체 예산의 80%를 쓰면 알려 드려요.' },
+  { key: 'budgetExceededEnabled', label: '예산 초과', sub: '전체 예산을 넘기면 알려 드려요.' },
+  { key: 'dailyTargetExceededEnabled', label: '하루 권장액 초과', sub: '그날 쓴 돈이 하루 권장액을 넘기면 알려 드려요.' },
+]
+
+async function loadPreferences() {
+  preferencesError.value = false
+  try {
+    await notificationStore.loadPreferences()
+  } catch {
+    preferencesError.value = true
+  }
+}
+
+onMounted(loadPreferences)
+
+async function togglePreference(key: keyof NotificationPreferencesInput) {
+  const current = preferences.value
+  if (!current || preferencesSaving.value) return
+  preferencesSaving.value = true
+  message.value = ''
+  try {
+    await notificationStore.savePreferences({
+      dailyReportInAppEnabled: current.dailyReportInAppEnabled,
+      budget80Enabled: current.budget80Enabled,
+      budgetExceededEnabled: current.budgetExceededEnabled,
+      dailyTargetExceededEnabled: current.dailyTargetExceededEnabled,
+      [key]: !current[key],
+    })
+  } catch (error) {
+    message.value = errorText(error)
+    messageIsError.value = true
+  } finally {
+    preferencesSaving.value = false
+  }
+}
+
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.replace('/')
@@ -126,6 +173,31 @@ function goBack() {
         <button type="submit" :disabled="pending">변경하고 다시 로그인</button>
       </form>
 
+      <section class="form-card">
+        <h2>알림 설정</h2>
+        <p v-if="preferencesError" class="pref-state" role="alert">
+          알림 설정을 불러오지 못했어요.
+          <button type="button" class="pref-retry" @click="loadPreferences">다시 시도</button>
+        </p>
+        <p v-else-if="!preferences" class="pref-state">불러오는 중이에요…</p>
+        <template v-else>
+          <label v-for="item in PREFERENCE_ITEMS" :key="item.key" class="pref-row">
+            <span class="pref-text">
+              <b>{{ item.label }}</b>
+              <small>{{ item.sub }}</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              :checked="preferences[item.key]"
+              :disabled="preferencesSaving"
+              @change="togglePreference(item.key)"
+            />
+          </label>
+          <small class="pref-note">알림 시간 기준: 한국 시간(Asia/Seoul). 끈 알림은 새로 만들어지지 않고, 이미 받은 알림은 남아요.</small>
+        </template>
+      </section>
+
       <p v-if="message" class="message" :class="{ error: messageIsError }" role="status">{{ message }}</p>
       <button class="logout" type="button" :disabled="pending" @click="logout">로그아웃</button>
     </main>
@@ -133,6 +205,50 @@ function goBack() {
 </template>
 
 <style scoped>
+.pref-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+.pref-retry {
+  min-height: 44px;
+  padding: 0 8px;
+  font-weight: 700;
+  color: var(--color-brand);
+}
+.pref-row {
+  color: var(--color-text);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+}
+.pref-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pref-text b {
+  font-size: 15px;
+}
+.pref-text small,
+.pref-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-faint);
+}
+.pref-row input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  accent-color: var(--color-brand);
+}
 .account-content {
   display: grid;
   gap: 16px;

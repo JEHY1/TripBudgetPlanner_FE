@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
 import {
   ApiError,
   apiRequest,
@@ -22,6 +23,7 @@ export const useAuthStore = defineStore('auth', () => {
     setAccessToken(null)
     user.value = null
     useTripStore().resetDemo()
+    useNotificationStore().reset()
   }
 
   async function initialize(): Promise<boolean> {
@@ -53,7 +55,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(loginId: string, password: string) {
     const result = await loginRequest(loginId, password)
-    if (user.value?.id !== result.user.id) useTripStore().resetDemo()
+    if (user.value?.id !== result.user.id) {
+      useTripStore().resetDemo()
+      useNotificationStore().reset()
+    }
     setAccessToken(result.accessToken)
     user.value = result.user
     initialized.value = true
