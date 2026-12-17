@@ -1,0 +1,641 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
+import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
+import ChipButton from '@/shared/components/form/ChipButton.vue'
+import TargetOptionItem from '@/pages/record/components/TargetOptionItem.vue'
+import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
+import { CATEGORY_ORDER, COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import type { ExpenseCategory } from '@/domains/expense/types'
+import {
+  cancelReceipt,
+  confirmReceipt,
+  getReceipt,
+  getReceiptImage,
+  isReceiptPending,
+  pollReceipt,
+  retryReceipt,
+  uploadReceipt,
+  type ReceiptConfirmInput,
+  type ReceiptDto,
+} from '@/domains/receipt/api'
+import { addPendingReceipt, removePendingReceipt } from '@/domains/receipt/pendingReceipts'
+import { ApiError } from '@/shared/api/client'
+import { createIdempotencyKeyHolder, isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
+import { useToast } from '@/shared/composables/useToast'
+import { todaySeoulISO } from '@/shared/utils/date'
+import { formatWon } from '@/shared/utils/format'
+
+/** 신뢰도가 이 값보다 낮은 OCR 필드는 "확인 필요"로 표시한다. */
+const LOW_CONFIDENCE = 0.8
+
+const route = useRoute()
+const router = useRouter()
+const tripStore = useTripStore()
+const auth = useAuthStore()
+const { trip } = storeToRefs(tripStore)
+const { places } = useSavedPlaces()
+const toast = useToast()
+const today = todaySeoulISO()
+
+type Phase = 'pick' | 'uploading' | 'processing' | 'failed' | 'review' | 'closed' | 'loadError'
+const phase = ref<Phase>('pick')
+const receipt = ref<ReceiptDto | null>(null)
+const error = ref<string | null>(null)
+const busy = ref(false)
+const imageUrl = ref<string | null>(null)
+const imageExpired = ref(false)
+let pollAbort: AbortController | null = null
+
+const uploadKeys = createIdempotencyKeyHolder()
+const confirmKeys = createIdempotencyKeyHolder()
+
+/* 검토 입력값 */
+const amountText = ref('')
+const spentOn = ref(today)
+const merchantName = ref('')
+const memo = ref('')
+const category = ref<ExpenseCategory>('food')
+const target = ref<RecordTarget | null>(null)
+
+const userId = computed(() => auth.user?.id ?? '')
+const tripId = computed(() => trip.value.id)
+
+function leave() {
+  pollAbort?.abort()
+  if (window.history.state?.back) router.back()
+  else router.replace('/')
+}
+
+function setReceiptQuery(id: string) {
+  void router.replace({ query: { ...route.query, id } })
+}
+
+/* ---------- 업로드 ---------- */
+
+const UPLOAD_MESSAGES: Record<string, string> = {
+  FILE_TOO_LARGE: '10MB 이하 이미지로 다시 골라 주세요.',
+  UNSUPPORTED_MEDIA_TYPE: 'JPG·PNG·WebP 이미지만 올릴 수 있어요. HEIC 사진은 JPG로 바꾼 뒤 올려 주세요.',
+  INVALID_IMAGE: '이미지를 읽을 수 없어요. 다른 사진으로 다시 시도해 주세요.',
+  TRIP_COMPLETED: '완료한 여행에는 영수증을 올릴 수 없어요.',
+  IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 파일로 처리된 적이 있어요. 사진을 다시 골라 주세요.',
+}
+
+async function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || busy.value) return
+  error.value = null
+  busy.value = true
+  phase.value = 'uploading'
+  // 같은 파일 재전송에만 같은 키를 쓴다.
+  const key = uploadKeys.keyFor({ name: file.name, size: file.size, lastModified: file.lastModified, type: file.type })
+  try {
+    const result = await uploadReceipt(tripId.value, file, key)
+    uploadKeys.reset()
+    addPendingReceipt(userId.value, tripId.value, result.receipt.id)
+    setReceiptQuery(result.receipt.id)
+    await waitForOcr(result.receipt.id, result.retryAfterSeconds ?? result.receipt.pollAfterSeconds)
+  } catch (failure) {
+    if (!isUncertainResult(failure)) uploadKeys.reset()
+    phase.value = 'pick'
+    const code = failure instanceof ApiError ? failure.code : null
+    error.value =
+      (code && UPLOAD_MESSAGES[code]) ||
+      (isUncertainResult(failure)
+        ? '연결이 불안정해 업로드 결과를 확인하지 못했어요. 같은 사진을 다시 고르면 안전하게 다시 보내요.'
+        : '영수증을 올리지 못했어요. 다시 시도하거나 직접 기록해 주세요.')
+  } finally {
+    busy.value = false
+  }
+}
+
+/* ---------- OCR 대기 ---------- */
+
+async function waitForOcr(receiptId: string, delaySeconds: number) {
+  phase.value = 'processing'
+  pollAbort?.abort()
+  pollAbort = new AbortController()
+  try {
+    const result = await pollReceipt(tripId.value, receiptId, {
+      initialDelaySeconds: delaySeconds,
+      signal: pollAbort.signal,
+    })
+    applyReceipt(result)
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.code === 'POLLING_ABORTED') return
+    phase.value = 'failed'
+    error.value =
+      failure instanceof ApiError && failure.code === 'RECEIPT_POLLING_TIMEOUT'
+        ? '영수증을 읽는 데 시간이 오래 걸려요. 잠시 후 다시 확인해 주세요.'
+        : '영수증 상태를 확인하지 못했어요.'
+  }
+}
+
+/** 영수증 상태에 맞춰 화면 단계를 정한다. */
+function applyReceipt(next: ReceiptDto) {
+  receipt.value = next
+  if (isReceiptPending(next.status)) {
+    void waitForOcr(next.id, 2)
+    return
+  }
+  if (next.status === 'REVIEW_REQUIRED') {
+    fillReview(next)
+    phase.value = 'review'
+    void loadImage(next.id)
+    return
+  }
+  if (next.status === 'FAILED') {
+    phase.value = 'failed'
+    error.value = null
+    return
+  }
+  // CONFIRMED / CANCELLED / EXPIRED: 더 이상 검토할 수 없다.
+  removePendingReceipt(userId.value, next.tripId, next.id)
+  phase.value = 'closed'
+}
+
+function fillReview(next: ReceiptDto) {
+  amountText.value = next.totalAmount !== null && next.totalAmount > 0 ? String(next.totalAmount) : ''
+  spentOn.value = next.transactionDate && next.transactionDate <= today ? next.transactionDate : today
+  merchantName.value = next.merchantName ?? ''
+}
+
+async function loadImage(receiptId: string) {
+  try {
+    const blob = await getReceiptImage(tripId.value, receiptId)
+    if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
+    imageUrl.value = URL.createObjectURL(blob)
+    imageExpired.value = false
+  } catch (failure) {
+    imageExpired.value = failure instanceof ApiError && failure.status === 410
+  }
+}
+
+function lowConfidence(field: string) {
+  const value = receipt.value?.confidence?.[field]
+  return typeof value === 'number' && value < LOW_CONFIDENCE
+}
+
+const foreignCurrency = computed(() => {
+  const currency = receipt.value?.currency
+  return currency && currency !== 'KRW' ? currency : null
+})
+
+/* ---------- 실패 · 취소 ---------- */
+
+async function retryOcr() {
+  const current = receipt.value
+  if (!current || busy.value) return
+  busy.value = true
+  error.value = null
+  try {
+    // 재시도 의도마다 새 키 (sendWithTransportRetry가 같은 의도 안에서만 같은 키를 재사용)
+    const summary = await retryReceipt(tripId.value, current.id, newIdempotencyKey())
+    await waitForOcr(current.id, summary.pollAfterSeconds)
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.code === 'RECEIPT_NOT_RETRYABLE') {
+      applyReceipt(await getReceipt(tripId.value, current.id))
+    } else {
+      error.value = '다시 시도하지 못했어요. 잠시 후 다시 눌러 주세요.'
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function cancel() {
+  const current = receipt.value
+  pollAbort?.abort()
+  if (!current) {
+    leave()
+    return
+  }
+  busy.value = true
+  try {
+    await cancelReceipt(tripId.value, current.id)
+  } catch (failure) {
+    // 이미 확정된 영수증은 취소할 수 없다(소비는 이미 만들어짐).
+    if (failure instanceof ApiError && failure.code === 'RECEIPT_ALREADY_CONFIRMED') {
+      toast.show('이미 기록된 영수증이에요.')
+    } else if (!(failure instanceof ApiError && failure.status === 404)) {
+      toast.show('영수증을 취소하지 못했어요. 다시 시도해 주세요.')
+      busy.value = false
+      return
+    }
+  }
+  removePendingReceipt(userId.value, tripId.value, current.id)
+  busy.value = false
+  leave()
+}
+
+function manualEntry() {
+  pollAbort?.abort()
+  void router.replace('/record')
+}
+
+/* ---------- 검토 · 확정 ---------- */
+
+const COMMON_DEFAULT_CATEGORY = { transport: 'transport', lodging: 'lodging', etc: 'etc' } as const
+
+const targetOptions = computed<TargetOption[]>(() => [
+  ...places.value.map((p) => ({
+    key: `place:${p.id}`,
+    target: { kind: 'place', id: p.id } as RecordTarget,
+    name: p.name,
+    sub: p.plannedCost !== null ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}` : `쓴 돈 ${formatWon(p.spent)}`,
+    img: p.imageUrl,
+    icon: 'pin' as const,
+  })),
+  ...COMMON_COST_ORDER.map((key) => ({
+    key: `common:${key}`,
+    target: { kind: 'common', id: key } as RecordTarget,
+    name: COMMON_COSTS[key].name,
+    sub: '여행 공통 비용',
+    img: null,
+    icon: COMMON_COSTS[key].icon,
+  })),
+])
+const targetKey = computed(() => (target.value ? `${target.value.kind}:${target.value.id}` : null))
+
+function selectTarget(next: RecordTarget) {
+  target.value = next
+  if (next.kind === 'common') category.value = COMMON_DEFAULT_CATEGORY[next.id]
+}
+
+const amount = computed(() => {
+  const digits = amountText.value.replace(/[^\d]/g, '')
+  return digits ? Number(digits) : 0
+})
+
+const CONFIRM_MESSAGES: Record<string, string> = {
+  EXPENSE_DATE_IN_FUTURE: '미래 날짜에는 기록할 수 없어요.',
+  INVALID_TRIP_PLACE: '선택한 장소가 여행에서 빠졌어요. 다시 골라 주세요.',
+  VALIDATION_ERROR: '입력한 내용을 다시 확인해 주세요.',
+  TRIP_COMPLETED: '완료한 여행이라 기록할 수 없어요.',
+  RECEIPT_NOT_READY: '영수증 상태가 바뀌었어요. 최신 상태를 불러왔어요.',
+  IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 내용으로 처리된 적이 있어요. 내역을 확인해 주세요.',
+}
+
+async function confirm() {
+  const current = receipt.value
+  if (!current || busy.value) return
+  if (amount.value <= 0 || !Number.isSafeInteger(amount.value)) error.value = '원화 금액을 입력해 주세요.'
+  else if (!target.value) error.value = '어디에 썼는지 골라 주세요.'
+  else if (!spentOn.value || spentOn.value > today) error.value = '오늘까지의 날짜를 골라 주세요.'
+  else error.value = null
+  if (error.value || !target.value) return
+
+  const body: ReceiptConfirmInput = {
+    amount: amount.value,
+    spentOn: spentOn.value,
+    category: category.value,
+    tripPlaceId: target.value.kind === 'place' ? target.value.id : null,
+    memo: memo.value.trim() || null,
+    merchantName: merchantName.value.trim() || null,
+  }
+  busy.value = true
+  try {
+    const result = await confirmReceipt(tripId.value, current.id, body, confirmKeys.keyFor(body))
+    confirmKeys.reset()
+    tripStore.applyExpense(result.expense)
+    removePendingReceipt(userId.value, tripId.value, current.id)
+    await router.replace({ path: '/done', query: { type: 'record', id: result.expense.id } })
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.code === 'RECEIPT_ALREADY_CONFIRMED' && failure.expenseId) {
+      // 이미 확정됨: 기존 소비를 보여주고 두 번째 소비를 만들지 않는다.
+      confirmKeys.reset()
+      removePendingReceipt(userId.value, tripId.value, current.id)
+      await tripStore.loadExpense(tripId.value, failure.expenseId).catch(() => undefined)
+      await router.replace({ path: '/done', query: { type: 'record', id: failure.expenseId } })
+      return
+    }
+    if (!isUncertainResult(failure)) confirmKeys.reset()
+    const code = failure instanceof ApiError ? failure.code : null
+    if (code === 'RECEIPT_NOT_READY') applyReceipt(await getReceipt(tripId.value, current.id).catch(() => current))
+    if (code === 'INVALID_TRIP_PLACE') {
+      target.value = null
+      void tripStore.refreshCurrent().catch(() => undefined)
+    }
+    error.value =
+      (code && CONFIRM_MESSAGES[code]) ||
+      (isUncertainResult(failure)
+        ? '연결이 불안정해 결과를 확인하지 못했어요. 다시 누르면 같은 기록으로 안전하게 다시 보내요.'
+        : '기록하지 못했어요. 다시 시도해 주세요.')
+  } finally {
+    busy.value = false
+  }
+}
+
+/* ---------- 진입 ---------- */
+
+onMounted(async () => {
+  const id = typeof route.query.id === 'string' ? route.query.id : null
+  if (!id) return
+  phase.value = 'processing'
+  try {
+    applyReceipt(await getReceipt(tripId.value, id))
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 404) {
+      removePendingReceipt(userId.value, tripId.value, id)
+      phase.value = 'closed'
+    } else {
+      phase.value = 'loadError'
+    }
+  }
+})
+
+onBeforeUnmount(() => {
+  pollAbort?.abort()
+  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
+})
+
+const closedText = computed(() => {
+  switch (receipt.value?.status) {
+    case 'CONFIRMED':
+      return '이미 소비로 기록된 영수증이에요.'
+    case 'CANCELLED':
+      return '취소한 영수증이에요.'
+    case 'EXPIRED':
+      return '확인 기간(7일)이 지나 영수증이 만료됐어요.'
+    default:
+      return '영수증을 찾을 수 없어요.'
+  }
+})
+</script>
+
+<template>
+  <FullScreenLayout>
+    <!-- 뒤로가기는 영수증을 지우지 않는다. 확정 전 영수증은 내역 화면에서 이어서 확인할 수 있다. -->
+    <SubPageHeader title="영수증으로 기록" @back="leave" />
+
+    <div v-if="trip.status === 'COMPLETED'" class="center">
+      <h2>완료한 여행이에요</h2>
+      <p>완료한 여행에는 영수증을 올릴 수 없어요.</p>
+      <button type="button" class="secondary" @click="leave">돌아가기</button>
+    </div>
+
+    <!-- 1. 사진 고르기 -->
+    <div v-else-if="phase === 'pick' || phase === 'uploading'" class="center">
+      <h2>영수증 사진을 올려 주세요</h2>
+      <p>금액·날짜·상호를 읽어 드려요. 저장 전에 직접 확인할 수 있어요.</p>
+      <label class="primary file" :class="{ disabled: busy }">
+        {{ phase === 'uploading' ? '올리는 중…' : '카메라로 촬영' }}
+        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="onFile" />
+      </label>
+      <label class="secondary file" :class="{ disabled: busy }">
+        앨범에서 선택
+        <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="onFile" />
+      </label>
+      <p class="hint">JPG·PNG·WebP, 10MB 이하</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <button type="button" class="link" @click="manualEntry">카메라를 쓸 수 없나요? 직접 기록하기</button>
+    </div>
+
+    <!-- 2. OCR 대기 -->
+    <div v-else-if="phase === 'processing'" class="center">
+      <span class="spinner" aria-hidden="true" />
+      <h2>영수증을 읽고 있어요</h2>
+      <p>보통 몇 초면 끝나요.</p>
+      <button type="button" class="secondary" :disabled="busy" @click="cancel">취소</button>
+    </div>
+
+    <!-- 3. 실패 -->
+    <div v-else-if="phase === 'failed'" class="center">
+      <h2>영수증을 읽지 못했어요</h2>
+      <p>{{ error ?? '사진이 흐리거나 영수증이 잘렸을 수 있어요.' }}</p>
+      <button v-if="receipt?.status === 'FAILED'" type="button" class="primary" :disabled="busy" @click="retryOcr">다시 시도</button>
+      <button type="button" class="secondary" @click="manualEntry">직접 기록하기</button>
+      <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
+    </div>
+
+    <!-- 4. 검토 -->
+    <template v-else-if="phase === 'review'">
+      <div class="review no-scrollbar">
+        <img v-if="imageUrl" :src="imageUrl" alt="올린 영수증" class="receipt-image" />
+        <p v-else-if="imageExpired" class="note">영수증 이미지는 보관 기간이 지나 삭제됐어요.</p>
+
+        <p v-if="receipt?.possibleDuplicate" class="warn" role="status">
+          이미 올린 영수증과 비슷해요. 같은 소비가 두 번 기록되지 않았는지 확인해 주세요.
+        </p>
+        <p v-if="foreignCurrency" class="warn" role="status">
+          {{ foreignCurrency }} 영수증이에요. 실제로 결제된 원화 금액으로 고쳐 주세요.
+        </p>
+
+        <div class="fields">
+          <label>
+            <span>금액(원) <em v-if="lowConfidence('totalAmount')">확인 필요</em></span>
+            <input v-model="amountText" inputmode="numeric" placeholder="0" :class="{ low: lowConfidence('totalAmount') }" />
+          </label>
+          <label>
+            <span>날짜 <em v-if="lowConfidence('transactionDate')">확인 필요</em></span>
+            <input v-model="spentOn" type="date" :max="today" :class="{ low: lowConfidence('transactionDate') }" />
+          </label>
+          <label>
+            <span>상호 <em v-if="lowConfidence('merchantName')">확인 필요</em></span>
+            <input v-model="merchantName" maxlength="200" placeholder="상호 (선택)" :class="{ low: lowConfidence('merchantName') }" />
+          </label>
+        </div>
+
+        <div class="group">
+          <h3>어디에 썼나요?</h3>
+          <TargetOptionItem
+            v-for="t in targetOptions"
+            :key="t.key"
+            :option="t"
+            :selected="targetKey === t.key"
+            @select="selectTarget(t.target)"
+          />
+        </div>
+
+        <div class="group">
+          <h3>소비 유형</h3>
+          <div class="cats">
+            <ChipButton v-for="c in CATEGORY_ORDER" :key="c" tone="brand" :selected="category === c" @click="category = c">
+              {{ EXPENSE_CATEGORIES[c].label }}
+            </ChipButton>
+          </div>
+        </div>
+
+        <div class="fields">
+          <label>메모<input v-model="memo" maxlength="500" placeholder="기억하고 싶은 내용 (선택)" /></label>
+        </div>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+      </div>
+      <div class="bottom">
+        <button type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? '기록 중…' : '이 내용으로 기록하기' }}</button>
+        <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
+      </div>
+    </template>
+
+    <!-- 5. 종료/오류 -->
+    <div v-else class="center">
+      <h2>{{ phase === 'loadError' ? '영수증을 불러오지 못했어요' : closedText }}</h2>
+      <button type="button" class="secondary" @click="router.replace('/history')">내역 보기</button>
+      <button type="button" class="link" @click="router.replace('/receipt')">새 영수증 올리기</button>
+    </div>
+  </FullScreenLayout>
+</template>
+
+<style scoped>
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.center h2 {
+  font-size: 20px;
+  font-weight: 800;
+}
+.center p {
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+.primary,
+.secondary {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 16px;
+  font-size: 16px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.primary {
+  background: var(--color-brand);
+  color: #fff;
+}
+.secondary {
+  background: var(--color-bg);
+}
+.primary:disabled,
+.file.disabled {
+  opacity: 0.5;
+}
+.file {
+  cursor: pointer;
+}
+.file input {
+  display: none;
+}
+.link {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.hint {
+  font-size: 12px !important;
+  color: var(--color-text-faint) !important;
+}
+.spinner {
+  align-self: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 4px solid var(--color-track);
+  border-top-color: var(--color-brand);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.review {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.receipt-image {
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 14px;
+  background: var(--color-bg);
+}
+.warn {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-notice-text);
+  background: var(--color-notice-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.note {
+  font-size: 13px;
+  color: var(--color-text-faint);
+}
+.fields {
+  display: grid;
+  gap: 12px;
+}
+.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.fields em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--color-warn);
+  margin-left: 6px;
+}
+.fields input {
+  height: 52px;
+  border: 0;
+  border-radius: 14px;
+  padding: 0 14px;
+  background: var(--color-bg);
+  font-size: 16px;
+  width: 100%;
+}
+.fields input.low {
+  outline: 2px solid var(--color-warn);
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+.cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bottom {
+  flex: none;
+  padding: 8px 16px calc(12px + var(--safe-bottom));
+  border-top: 1px solid #f0f2f1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.error {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+</style>

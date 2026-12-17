@@ -10,6 +10,7 @@ import CategoryChart from './components/CategoryChart.vue'
 import PlaceBarChart from './components/PlaceBarChart.vue'
 import DayBarChart from './components/DayBarChart.vue'
 import { useReportCharts } from './composables/useReportCharts'
+import { useReportSummary } from '@/domains/report/composables/useReportSummary'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { formatWon } from '@/shared/utils/format'
@@ -25,17 +26,26 @@ const route = useRoute()
 const router = useRouter()
 const tripStore = useTripStore()
 const { trip } = storeToRefs(tripStore)
-const { spent } = useBudgetSummary()
-const charts = useReportCharts()
+const { spent: ledgerSpent } = useBudgetSummary()
+const report = useReportSummary()
+const charts = useReportCharts(report.summary)
+
+/* 요약 수치는 서버 집계를 우선하고, 불러오기 전에는 여행·소비 원장 값으로 보여준다. */
+const spent = computed(() => report.summary.value?.spentTotal ?? ledgerSpent.value)
+const initialBudget = computed(() =>
+  report.summary.value ? report.summary.value.initialBudget : trip.value.initialBudget,
+)
+const currentBudget = computed(() => (report.summary.value ? report.summary.value.currentBudget : trip.value.budget))
 
 const tab = ref<ReportTab>('type')
 const pending = ref(false)
 const actionError = ref<string | null>(null)
 
 /** 최초 예산 대비 차이 (`initialBudgetDiff`). 최초 예산이 null이면 비교하지 않는다. */
-const initialBudgetDiff = computed(() =>
-  trip.value.initialBudget !== null ? spent.value - trip.value.initialBudget : null,
-)
+const initialBudgetDiff = computed(() => {
+  if (report.summary.value) return report.summary.value.initialBudgetDiff
+  return initialBudget.value !== null ? spent.value - initialBudget.value : null
+})
 const diff = computed(() => {
   const d = initialBudgetDiff.value
   if (d === null) return { text: '최초 예산이 미정이라 비교할 수 없어요', color: 'var(--color-text)' }
@@ -74,8 +84,8 @@ async function setCompleted(completed: boolean) {
   <div class="report">
     <ReportSummaryCard
       :completed="trip.status === 'COMPLETED'"
-      :initial-text="trip.initialBudget !== null ? formatWon(trip.initialBudget) : '미정'"
-      :budget-text="trip.budget !== null ? formatWon(trip.budget) : '미정'"
+      :initial-text="initialBudget !== null ? formatWon(initialBudget) : '미정'"
+      :budget-text="currentBudget !== null ? formatWon(currentBudget) : '미정'"
       :spent-text="formatWon(spent)"
       :diff-text="diff.text"
       :diff-color="diff.color"
@@ -90,8 +100,15 @@ async function setCompleted(completed: boolean) {
     <SegmentedTabs v-model="tab" :tabs="TABS" />
 
     <section class="card chart">
+      <div v-if="!report.summary.value" class="chart-state" :role="report.error.value ? 'alert' : undefined">
+        <template v-if="report.error.value">
+          <span>리포트 집계를 불러오지 못했어요.</span>
+          <button type="button" :disabled="report.loading.value" @click="report.load()">다시 시도</button>
+        </template>
+        <span v-else>리포트를 집계하는 중이에요…</span>
+      </div>
       <CategoryChart
-        v-if="tab === 'type'"
+        v-else-if="tab === 'type'"
         :donut-background="charts.donutBackground.value"
         :top-category="charts.topCategory.value"
         :rows="charts.categoryRows.value"
@@ -171,6 +188,21 @@ async function setCompleted(completed: boolean) {
   color: #fff;
   font-size: 14px;
   font-weight: 700;
+}
+.chart-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--color-text-faint);
+}
+.chart-state button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 10px;
+  font-weight: 700;
+  color: var(--color-brand);
 }
 .chart {
   padding: 20px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
@@ -12,6 +12,8 @@ import { useRecordForm } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import { useToast } from '@/shared/composables/useToast'
+import { ApiError } from '@/shared/api/client'
+import { deleteReceiptImage, getReceiptImage } from '@/domains/receipt/api'
 
 const QUICK_ADDS = [
   { label: '+5천', value: 5_000 },
@@ -46,8 +48,8 @@ function onBack() {
   else leave()
 }
 
-function onSave() {
-  const id = form.save()
+async function onSave() {
+  const id = await form.save()
   if (!id) return
   if (form.isEdit) {
     toast.show('기록을 수정했어요.')
@@ -57,13 +59,74 @@ function onSave() {
   }
 }
 
+/* 영수증으로 만든 기록: 이미지 보기 · 이미지만 삭제 */
+const receiptSheet = ref(false)
+const receiptImageUrl = ref<string | null>(null)
+const receiptImageState = ref<'loading' | 'ready' | 'expired' | 'error'>('loading')
+const deletingImage = ref(false)
+
+async function openReceipt() {
+  const receiptId = form.editingExpense?.receiptId
+  if (!receiptId) return
+  receiptSheet.value = true
+  receiptImageState.value = 'loading'
+  try {
+    const blob = await getReceiptImage(trip.value.id, receiptId)
+    if (receiptImageUrl.value) URL.revokeObjectURL(receiptImageUrl.value)
+    receiptImageUrl.value = URL.createObjectURL(blob)
+    receiptImageState.value = 'ready'
+  } catch (failure) {
+    receiptImageState.value = failure instanceof ApiError && failure.status === 410 ? 'expired' : 'error'
+  }
+}
+
+async function removeReceiptImage() {
+  const receiptId = form.editingExpense?.receiptId
+  if (!receiptId || deletingImage.value) return
+  deletingImage.value = true
+  try {
+    await deleteReceiptImage(trip.value.id, receiptId)
+    if (receiptImageUrl.value) URL.revokeObjectURL(receiptImageUrl.value)
+    receiptImageUrl.value = null
+    receiptImageState.value = 'expired'
+    toast.show('영수증 이미지를 삭제했어요. 기록은 그대로 남아요.')
+  } catch {
+    toast.show('이미지를 삭제하지 못했어요. 다시 시도해 주세요.')
+  } finally {
+    deletingImage.value = false
+  }
+}
+
+onBeforeUnmount(() => {
+  if (receiptImageUrl.value) URL.revokeObjectURL(receiptImageUrl.value)
+})
+
 const confirmDelete = ref(false)
-function deleteExpense() {
-  if (!form.editingExpense) return
-  tripStore.deleteExpense(form.editingExpense.id)
-  confirmDelete.value = false
-  toast.show('기록을 삭제했어요.')
-  leave()
+const deleting = ref(false)
+async function deleteExpense() {
+  if (!form.editingExpense || deleting.value) return
+  deleting.value = true
+  try {
+    await tripStore.deleteExpense(form.editingExpense.id)
+    confirmDelete.value = false
+    toast.show('기록을 삭제했어요.')
+    leave()
+  } catch (failure) {
+    confirmDelete.value = false
+    const code = failure instanceof ApiError ? failure.code : null
+    toast.show(
+      code === 'VERSION_CONFLICT'
+        ? '다른 곳에서 이 기록이 바뀌었어요. 최신 내용을 확인한 뒤 다시 삭제해 주세요.'
+        : code === 'TRIP_COMPLETED'
+          ? '완료한 여행의 기록은 삭제할 수 없어요.'
+          : code === 'NETWORK_ERROR'
+            ? '네트워크 연결을 확인하고 다시 시도해 주세요.'
+            : '기록을 삭제하지 못했어요. 다시 시도해 주세요.',
+      3200,
+    )
+  } finally {
+    deleting.value = false
+  }
 }
 </script>
 
@@ -91,6 +154,7 @@ function deleteExpense() {
         <h2>얼마를 썼나요?</h2>
         <div class="amount ellipsis" :class="{ empty: amountInput.amount.value === 0 }">{{ amountInput.text.value }}</div>
         <p class="hint">{{ form.hint.value }}</p>
+        <button v-if="!form.isEdit" type="button" class="receipt-entry" @click="router.push('/receipt')">영수증으로 기록하기</button>
         <div class="spacer" />
         <div class="quick no-scrollbar">
           <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="amountInput.add(q.value)">{{ q.label }}</button>
@@ -140,17 +204,44 @@ function deleteExpense() {
           <label>날짜<input v-model="form.date.value" type="date" :max="form.today" /></label>
           <label>메모<input v-model="form.memo.value" maxlength="500" placeholder="기억하고 싶은 내용 (선택)" /></label>
         </div>
+        <button v-if="form.editingExpense?.receiptId" type="button" class="receipt-entry" @click="openReceipt">영수증 보기</button>
         <p v-if="form.outOfRange.value" class="note">여행 기간 외 소비로 전체 결산에 포함돼요.</p>
         <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
       </div>
       <div class="bottom bordered">
-        <button type="button" class="primary" @click="onSave">{{ form.isEdit ? '수정 완료' : '기록하기' }}</button>
+        <button type="button" class="primary" :disabled="form.pending.value" @click="onSave">
+          {{ form.pending.value ? '저장 중…' : form.isEdit ? '수정 완료' : '기록하기' }}
+        </button>
       </div>
     </template>
 
+    <BottomSheet v-if="receiptSheet" title="영수증" subtitle="확정 후 30일이 지나면 이미지는 자동으로 삭제돼요." @close="receiptSheet = false">
+      <img v-if="receiptImageState === 'ready' && receiptImageUrl" :src="receiptImageUrl" alt="영수증" class="receipt-img" />
+      <p v-else class="receipt-note">
+        {{
+          receiptImageState === 'loading'
+            ? '불러오는 중이에요…'
+            : receiptImageState === 'expired'
+              ? '영수증 이미지는 삭제됐어요. 기록은 그대로 남아 있어요.'
+              : '이미지를 불러오지 못했어요.'
+        }}
+      </p>
+      <template #footer>
+        <button
+          v-if="receiptImageState === 'ready'"
+          type="button"
+          class="secondary"
+          :disabled="deletingImage"
+          @click="removeReceiptImage"
+        >
+          이미지만 삭제하기
+        </button>
+      </template>
+    </BottomSheet>
+
     <BottomSheet v-if="confirmDelete" title="이 기록을 삭제할까요?" subtitle="삭제한 기록은 되돌릴 수 없어요." @close="confirmDelete = false">
       <template #footer>
-        <button type="button" class="primary danger" @click="deleteExpense">삭제하기</button>
+        <button type="button" class="primary danger" :disabled="deleting" @click="deleteExpense">삭제하기</button>
         <button type="button" class="secondary" @click="confirmDelete = false">취소</button>
       </template>
     </BottomSheet>
@@ -173,6 +264,28 @@ function deleteExpense() {
   color: var(--color-danger);
 }
 
+.receipt-entry {
+  align-self: flex-start;
+  min-height: 40px;
+  padding: 0 14px;
+  margin-top: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-strong);
+  font-size: 14px;
+  font-weight: 700;
+}
+.receipt-img {
+  width: 100%;
+  max-height: 50vh;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.receipt-note {
+  font-size: 14px;
+  color: var(--color-text-muted);
+  padding: 12px 0;
+}
 .step1 {
   flex: 1;
   min-height: 0;
