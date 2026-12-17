@@ -4,7 +4,7 @@
 - 적용 범위: EnjoyTrip Vue 3/TypeScript 프론트엔드와 Spring Boot/Java 백엔드
 - API 기본 경로: `/api/v1`
 - 기준: [API 명세 초안](<./API_명세_초안.md>), [데이터 모델 및 배치 명세](<./데이터_모델_및_배치_명세.md>), [요구사항 명세서](<./요구사항_명세서.md>)
-- 필드·상태 코드의 최종 기준은 BE 저장소의 [`openapi.yaml`](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/openapi.yaml)이고, 결정 근거와 "결정 필요"(D1~D7)는 [API 계약 정합성 정리](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/contract-alignment.md)에 있다. "결정 대기(D번호)" 표시는 아직 확정되지 않은 정책을 현재 문서 상태대로 적은 것이다.
+- 필드·상태 코드의 최종 기준은 BE 저장소의 [`openapi.yaml`](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/openapi.yaml)이고, 결정 근거와 확정된 정책 D1~D7은 [API 계약 정합성 정리](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/contract-alignment.md)에 있다.
 - 이 문서는 기존 초안에 남아 있는 ID 타입·영수증 연결 방식·알림 중복 키·Idempotency-Key 적용 범위의 모호함을 해소한다. 충돌 시 본 문서의 상세 계약을 우선 적용하고 OpenAPI로 옮긴다.
 
 ## 1. 설계 결정 요약
@@ -131,7 +131,7 @@ Content-Type: application/json
 ```
 
 - `tripPlaceId`는 같은 `tripId`에 속한 저장 장소 ID 또는 `null`이다. 카탈로그 `attractionId`를 직접 보내지 않는다.
-- `amount`는 0보다 큰 안전 정수 KRW다. `spentOn`은 Asia/Seoul 기준 오늘보다 미래면 `400 EXPENSE_DATE_IN_FUTURE`다(결정 대기(D6)). 여행 기간 외 날짜는 허용하되 리포트 `byDay`의 `outsideTrip: true` 행에 표시한다.
+- `amount`는 0보다 큰 안전 정수 KRW다. `spentOn`은 Asia/Seoul 기준 오늘보다 미래면 `400 EXPENSE_DATE_IN_FUTURE`다. 여행 기간 외 날짜는 허용하되 리포트 `byDay`의 `outsideTrip: true` 행에 표시한다.
 - `memo`는 선택이다. 생략/null은 빈 문자열로 저장하고 응답 `memo`는 항상 문자열이다. `tripPlaceId`는 생략하지 않고 장소 ID 또는 `null`을 명시한다.
 - 성공은 `201 Created`와 `ExpenseDto`를 반환한다. `DELETE /expenses/{expenseId}`는 soft delete하고 합계/목록에서는 제외한다.
 - 소비 수정 PATCH는 명시된 필드만 대입한다. 소비 수정/삭제는 `If-Match` 헤더(소비 `version`) 검사를 우선하고 Idempotency-Key는 필수가 아니다.
@@ -427,9 +427,9 @@ Authorization: Bearer ...
 | `PRECONDITION_REQUIRED` | 428 | 구현 오류로 기록, `If-Match`를 붙여 재요청 |
 | `VERSION_CONFLICT` | 412 | 최신 리소스 GET 후 변경 비교 |
 | `TRIP_COMPLETED` | 409 | 완료 여행 편집 차단 사유 표시, 재개 안내 |
-| `TRIP_DATES_LOCKED` | 409 | 여행 시작 후 일정 변경 불가 안내 (결정 대기(D4)) |
-| `TRIP_NOT_STARTED` | 409 | 시작 전 여행은 완료할 수 없음 안내 (결정 대기(D5)) |
-| `EXPENSE_DATE_IN_FUTURE` | 400 | 날짜 필드 오류 표시 (결정 대기(D6)) |
+| `TRIP_DATES_CONFLICT_WITH_VISITS` | 409 | 새 기간 밖 방문일을 가진 장소 안내, 방문일 정리 후 재시도 |
+| `TRIP_NOT_STARTED` | 409 | 시작 전 여행은 완료할 수 없음 안내 |
+| `EXPENSE_DATE_IN_FUTURE` | 400 | 날짜 필드 오류 표시 |
 | `INVALID_TRIP_PLACE` | 400 | 장소 목록 새로고침 후 다시 선택 |
 | `RECEIPT_NOT_RETRYABLE` | 409 | receipt status를 다시 GET |
 | `FILE_TOO_LARGE` / `UNSUPPORTED_MEDIA_TYPE` / `INVALID_IMAGE` | 413/415/400 | 파일 다시 선택 안내, 자동 재시도 금지 |

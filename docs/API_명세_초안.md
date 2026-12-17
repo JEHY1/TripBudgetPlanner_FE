@@ -6,7 +6,7 @@
 - 인증: 보호 API는 `Authorization: Bearer <access-token>` 필요. Access token은 15분, refresh token은 30일 만료를 기본으로 하며 refresh token은 Secure/HttpOnly/SameSite 쿠키로만 전달한다. refresh/logout 요청은 허용된 `Origin`과 `X-Refresh-Request: 1` 헤더로 CSRF 검증한다.
 - 상세 wire type, FE DTO 매핑, 영수증 연결, 알림 dedupe, Idempotency-Key 범위/보존의 기준은 [FE/BE API 계약 및 영수증·알림·멱등성 명세](<./FE_BE_API_계약_영수증_알림_멱등성_명세.md>)를 따른다.
 - 필드·상태 코드의 최종 기준은 BE 저장소의 [`openapi.yaml`](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/openapi.yaml)이다. FE/BE 문서 간 불일치 정리와 결정 근거는 BE 저장소의 [API 계약 정합성 정리](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/contract-alignment.md)에 있다. 두 파일은 FE 저장소에 복사하지 않고 BE 저장소를 기준으로 참조한다(BE PR [#5](https://github.com/JEHY1/TripBudgetPlanner_BE/pull/5) 병합 전에는 해당 PR 브랜치의 파일을 본다).
-- "결정 대기(D번호)" 표시는 [API 계약 정합성 정리](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/contract-alignment.md) 11장 "결정 필요"에서 아직 확정되지 않은 정책이다. 현재 문서 상태대로 적었으며, 결정되면 해당 문장을 고친다.
+- 계약 정리 중 요구사항에 근거가 없던 정책 D1~D7(여행 소프트 삭제, 관광지 인증 필수, 대표 이미지는 첫 저장 장소 `imageUrl`, 시작 후 일정 자유 변경, 시작 전 완료 금지, 소비 미래 날짜 금지, 남은 일수에 `asOf` 당일 포함)은 2026-12-17에 모두 확정되어 이 문서에 반영했다. 결정 내용은 [API 계약 정합성 정리](https://github.com/JEHY1/TripBudgetPlanner_BE/blob/master/docs/contract-alignment.md) 11장에 있다.
 
 ## 1. 공통 규약
 
@@ -99,7 +99,8 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | POST | `/trips` | 여행 생성 |
 | GET | `/trips/{tripId}` | 여행 상세 |
 | PATCH | `/trips/{tripId}` | 이름·지역·기간 수정 (`If-Match` 필수; 예산은 예산 API에서 수정) |
-| POST | `/trips/{tripId}/complete` | 여행 완료 (반복 호출은 `200`; 시작일 전이면 `409 TRIP_NOT_STARTED` — 결정 대기(D5)) |
+| DELETE | `/trips/{tripId}` | 여행 소프트 삭제 (`If-Match` 필수, `204`) |
+| POST | `/trips/{tripId}/complete` | 여행 완료 (반복 호출은 `200`; 시작일이 Asia/Seoul 오늘보다 뒤면 `409 TRIP_NOT_STARTED`) |
 | POST | `/trips/{tripId}/reopen` | 완료 여행 재개 (완료가 아닌 여행에 반복 호출해도 `200`) |
 | GET | `/trips/{tripId}/budget` | 예산·배분·집계 조회 |
 | PUT | `/trips/{tripId}/budget` | 전체 예산 및 공통 비용 배분 저장 (`If-Match` 필수) |
@@ -109,13 +110,19 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | PATCH | `/trips/{tripId}/places/{tripPlaceId}` | 방문일·정렬 수정 (`If-Match` 필수) |
 | DELETE | `/trips/{tripId}/places/{tripPlaceId}` | 저장 장소 제거. 항상 소프트 삭제(`removedAt`) (`If-Match` 필수) |
 
-여행 삭제 API는 제공하지 않는다(결정 대기(D1)). 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
+여행 삭제는 소프트 삭제다. `DELETE /trips/{tripId}`는 현재 trip version의 `If-Match`가 필요하고 `204`를 반환한다. 완료된 여행도 삭제할 수 있다. 삭제된 여행과 그 하위 리소스(장소·예산·소비·영수증·리포트)는 소유자에게도 `404`이며, 여행 목록, 23:00 리포트·알림 대상에서 제외된다. 연결 데이터와 이미 생성된 알림은 물리 삭제하지 않고 보존한다(이미 생성된 알림은 알림함에 남는다). 이미 삭제된 여행의 재삭제는 `404`다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
 
-여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다(보내면 `400 INITIAL_BUDGET_SERVER_MANAGED`). 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 `initialBudget`이 한 번만 고정된다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다(`budget`을 보내면 `400 BUDGET_UPDATE_NOT_SUPPORTED`). 여행 이름은 앞뒤 공백 제거 후 1~100자다(위반 시 `400 INVALID_TRIP_NAME`). 여행 시작일 당일 이후에는 일정 변경이 `409 TRIP_DATES_LOCKED`로 거부된다(결정 대기(D4)). 이미 저장된 방문일과 맞지 않는 일정 변경은 `409 TRIP_DATES_CONFLICT_WITH_VISITS`다.
+여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다(보내면 `400 INITIAL_BUDGET_SERVER_MANAGED`). 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 `initialBudget`이 한 번만 고정된다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다(`budget`을 보내면 `400 BUDGET_UPDATE_NOT_SUPPORTED`). 여행 이름은 앞뒤 공백 제거 후 1~100자다(위반 시 `400 INVALID_TRIP_NAME`). 여행 일정은 시작 후에도 자유롭게 바꿀 수 있다. 저장된 장소의 `visitedOn`이 새 기간 밖이면 `409 TRIP_DATES_CONFLICT_WITH_VISITS`이므로 방문일을 먼저 비우거나 옮긴다. 일정 변경 시 동작은 다음과 같다.
+
+- `status`는 새 일정으로 다시 계산한다(진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`).
+- 최초 계획 스냅샷(`initialBudget`, 장소·공통 비용의 초기 예상액, `initialPlanFrozenAt`)은 한 번만 고정되며 일정 변경으로 다시 고정하거나 해제하지 않는다. 아직 고정되지 않은 여행의 새 시작일이 오늘 이전이면 그 요청에서 고정한다.
+- 이미 기록된 소비는 수정·거부하지 않는다. 새 기간 밖으로 나간 소비는 총액에 그대로 포함되고 리포트 `byDay`의 기간 외(`outsideTrip`) 행에 집계된다.
+- 새 기간 밖 날짜의 저장 리포트와 발송된 알림은 이력으로 보존한다. 일일 리포트는 현재 기간 안의 날짜에만 생성하며, 이미 리포트된 날짜는 dedupe key로 다시 만들지 않는다.
+- `remainingDays`와 `dailyRecommendedAmount`는 조회 시점의 새 기간으로 다시 계산한다.
 
 `If-Match`는 trip·장소·예산 쓰기에서 현재 trip `version`, 소비 쓰기에서 해당 소비의 `version`을 `"<숫자>"` 형식으로 담는다. 누락은 `428 PRECONDITION_REQUIRED`, 형식 오류는 `400 INVALID_IF_MATCH`, 불일치는 `412 VERSION_CONFLICT`다. 쓰기 성공 응답의 `ETag`(`"<version>"`)를 다음 `If-Match`에 쓴다. 요청 본문의 `version`은 쓰지 않는다. 완료된 여행에 대한 모든 쓰기(여행 수정, 장소, 예산, 소비, 영수증)는 재개 전까지 `409 TRIP_COMPLETED`다.
 
-여행 응답(`Trip`)은 `id`, `name`, `regionId`, `startDate`, `endDate`, `budget`, `initialBudget`, `status`(`PLANNING | ONGOING | COMPLETED`), `completedAt`, `version`을 포함한다. `regionId`, `budget`, `initialBudget`, `completedAt`은 null일 수 있다. 지역 이름은 `GET /regions`의 `id`로 변환한다. 여행 대표 이미지 필드는 없다(결정 대기(D3)). `GET /trips/{tripId}`는 `Trip`만 반환하며, 예산·소비 요약은 `GET /trips/{tripId}/budget`과 `GET /trips/{tripId}/reports/summary`에서 조회한다.
+여행 응답(`Trip`)은 `id`, `name`, `regionId`, `startDate`, `endDate`, `budget`, `initialBudget`, `status`(`PLANNING | ONGOING | COMPLETED`), `completedAt`, `version`을 포함한다. `regionId`, `budget`, `initialBudget`, `completedAt`은 null일 수 있다. 지역 이름은 `GET /regions`의 `id`로 변환한다. 여행 대표 이미지 필드(`heroImageUrl`)는 두지 않는다. FE는 첫 저장 장소(`sortOrder ASC, id ASC` 첫 항목)의 `imageUrl`을 대표 이미지로 쓰고, 없으면 기본 이미지를 쓴다. `GET /trips/{tripId}`는 `Trip`만 반환하며, 예산·소비 요약은 `GET /trips/{tripId}/budget`과 `GET /trips/{tripId}/reports/summary`에서 조회한다.
 
 여행 생성 예시:
 
@@ -157,14 +164,14 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 | Method | Path | 인증 | 목적 |
 |---|---|---|---|
-| GET | `/attractions?regionId=&typeId=&keyword=&page=&size=` | 공개 또는 인증 (결정 대기(D2)) | 관광지 목록 검색 |
-| GET | `/attractions/{attractionId}` | 공개 또는 인증 (결정 대기(D2)) | 관광지 상세 |
+| GET | `/attractions?regionId=&typeId=&keyword=&page=&size=` | 필요 | 관광지 목록 검색 |
+| GET | `/attractions/{attractionId}` | 필요 | 관광지 상세 |
 | GET | `/regions` | 공개 | 지역 선택 목록 |
 | GET | `/attraction-types` | 공개 | 카테고리 목록 |
 | GET | `/admin/batches/attractions/latest` | 운영자 | 마지막 동기화 상태 확인 |
 | POST | `/admin/batches/attractions` | 운영자 | 수동 동기화 실행 요청 |
 
-외부 TourAPI 호출은 서버 내부 Batch/서비스만 수행한다. 관광지 응답은 `id`, `externalContentId`, `name`, `description`(소개, 없으면 null), `regionId`, `typeId`(nullable), `address`, `imageUrl`을 포함한다. 검색은 `isActive=true` 데이터에 한정하고 `page` 0부터, `size` 기본 20/최대 100이다. 정렬은 `name ASC, id ASC`로 고정한다. `keyword`는 앞뒤 공백을 제거한 뒤 이름 부분 일치(대소문자 무시)로 검색하며 빈 값은 무시한다. 장소 유형 필터 값은 `GET /attraction-types`의 `id`를 쓴다(`{ id, code, name }`). 비활성 관광지 상세는 404다. `GET /regions`는 계층 트리가 아니라 평면 배열 `{ id, code, name, parentId }`이며 `code` 숫자순, `id` 순으로 정렬된다. 최상위 지역은 `parentId: null`이고, 클라이언트는 고정 숫자 ID 대신 응답의 `id`를 쓴다.
+관광지 조회(`/attractions`, `/attractions/{attractionId}`)는 로그인이 필요하며 토큰이 없으면 `401 UNAUTHORIZED`다. `/regions`, `/attraction-types`는 공개다. 외부 TourAPI 호출은 서버 내부 Batch/서비스만 수행한다. 관광지 응답은 `id`, `externalContentId`, `name`, `description`(소개, 없으면 null), `regionId`, `typeId`(nullable), `address`, `imageUrl`을 포함한다. 검색은 `isActive=true` 데이터에 한정하고 `page` 0부터, `size` 기본 20/최대 100이다. 정렬은 `name ASC, id ASC`로 고정한다. `keyword`는 앞뒤 공백을 제거한 뒤 이름 부분 일치(대소문자 무시)로 검색하며 빈 값은 무시한다. 장소 유형 필터 값은 `GET /attraction-types`의 `id`를 쓴다(`{ id, code, name }`). 비활성 관광지 상세는 404다. `GET /regions`는 계층 트리가 아니라 평면 배열 `{ id, code, name, parentId }`이며 `code` 숫자순, `id` 순으로 정렬된다. 최상위 지역은 `parentId: null`이고, 클라이언트는 고정 숫자 ID 대신 응답의 `id`를 쓴다.
 
 ## 5. 소비 및 리포트
 
@@ -196,9 +203,9 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 }
 ```
 
-장소가 아닌 공통 비용은 `tripPlaceId: null`로 보내며(필드 생략 불가) category와 분류는 서버 검증한다. 새 소비의 `amount`는 0보다 커야 한다. `memo`는 선택이며 생략/null은 빈 문자열로 저장된다. `spentOn`은 Asia/Seoul 오늘보다 뒤면 `400 EXPENSE_DATE_IN_FUTURE`(결정 대기(D6)), 여행 기간 밖 날짜는 허용한다. 다른 여행의 장소나 제거된 장소를 `tripPlaceId`로 보내면 `400 INVALID_TRIP_PLACE`다. `memo`는 최대 500자다. 소비 GET/POST/PATCH 응답에는 `ETag: "<version>"`이 있다. 서버 응답에는 `id`, `tripId`, `tripPlaceId`, `receiptId`, `category`, `amount`, `spentOn`, `memo`, `createdAt`, `updatedAt`, `version`을 포함한다. `keyword`는 메모와 장소 스냅샷 이름을 부분 일치로 검색한다.
+장소가 아닌 공통 비용은 `tripPlaceId: null`로 보내며(필드 생략 불가) category와 분류는 서버 검증한다. 새 소비의 `amount`는 0보다 커야 한다. `memo`는 선택이며 생략/null은 빈 문자열로 저장된다. `spentOn`은 Asia/Seoul 오늘보다 뒤면 `400 EXPENSE_DATE_IN_FUTURE`, 여행 기간 밖 날짜는 허용한다. 다른 여행의 장소나 제거된 장소를 `tripPlaceId`로 보내면 `400 INVALID_TRIP_PLACE`다. `memo`는 최대 500자다. 소비 GET/POST/PATCH 응답에는 `ETag: "<version>"`이 있다. 서버 응답에는 `id`, `tripId`, `tripPlaceId`, `receiptId`, `category`, `amount`, `spentOn`, `memo`, `createdAt`, `updatedAt`, `version`을 포함한다. `keyword`는 메모와 장소 스냅샷 이름을 부분 일치로 검색한다.
 
-리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`, `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `remaining = currentBudget - spentTotal`(초과 시 음수, 예산 미정이면 null), `spentRate`는 비율(소수 4자리, 예산 미정/0원이면 null), `initialBudgetDiff`는 `initialBudget`이 null이면 null이다. `today.byCategory[]`와 `byCategory[]`는 건수가 있는 category만 enum 순서로 담는다. `byPlace[]`는 소비가 있는 저장 장소(제거된 장소 포함, 스냅샷 이름)마다 1행과 소비가 있는 공통 비용 유형마다 1행이며 금액 내림차순이다. `commonCostType`은 `tripPlaceId`가 null일 때만 값이 있다. `byDay[]`의 기간 외 행은 `date: null`, `outsideTrip: true`이고 소비가 없는 날짜는 `amount: 0`이다. `remainingDays`는 `asOf`부터 `endDate`까지 양끝 포함 일수를 여행 기간으로 제한한 값(시작 전이면 여행 전체 일수, 종료 후면 0)이다(`asOf` 당일 포함 — 결정 대기(D7)). `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
+리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`, `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `remaining = currentBudget - spentTotal`(초과 시 음수, 예산 미정이면 null), `spentRate`는 비율(소수 4자리, 예산 미정/0원이면 null), `initialBudgetDiff`는 `initialBudget`이 null이면 null이다. `today.byCategory[]`와 `byCategory[]`는 건수가 있는 category만 enum 순서로 담는다. `byPlace[]`는 소비가 있는 저장 장소(제거된 장소 포함, 스냅샷 이름)마다 1행과 소비가 있는 공통 비용 유형마다 1행이며 금액 내림차순이다. `commonCostType`은 `tripPlaceId`가 null일 때만 값이 있다. `byDay[]`의 기간 외 행은 `date: null`, `outsideTrip: true`이고 소비가 없는 날짜는 `amount: 0`이다. `remainingDays`는 `asOf`부터 `endDate`까지 양끝 포함 일수를 여행 기간으로 제한한 값(시작 전이면 여행 전체 일수, 종료 후면 0)이다(`asOf` 당일 포함). `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
 
 저장 리포트(`Report`)는 `id`, `kind`, `reportDate`, `sourceVersion`, `numericSnapshot`, `generatedAt`을 포함한다. `GET /reports/daily`는 해당 날짜 스냅샷이 없으면 404다.
 
