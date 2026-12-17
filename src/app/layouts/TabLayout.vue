@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AppTopBar from '@/shared/components/layout/AppTopBar.vue'
@@ -7,6 +7,7 @@ import BottomNav, { type NavItem } from '@/shared/components/layout/BottomNav.vu
 import TripSwitcherSheet from '@/domains/trip/components/TripSwitcherSheet.vue'
 import PlaceDetailSheet from '@/domains/place/components/PlaceDetailSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { formatWon } from '@/shared/utils/format'
 
@@ -21,6 +22,11 @@ const route = useRoute()
 const router = useRouter()
 const { trip, current } = storeToRefs(useTripStore())
 const { allocated } = useBudgetSummary()
+
+const notificationStore = useNotificationStore()
+const { unreadCount } = storeToRefs(notificationStore)
+/* 안 읽은 알림 배지: 탭 화면에 들어올 때 갱신 (알림함에서 돌아올 때 포함) */
+onMounted(() => void notificationStore.refreshUnreadCount())
 
 const activeKey = computed(() => String(route.name ?? 'home'))
 
@@ -52,6 +58,8 @@ watch(
       <AppTopBar
         :title="trip.name"
         @title-click="router.push({ query: { sheet: 'trips' } })"
+        :unread-count="unreadCount"
+        @notifications="router.push('/notifications')"
         @account="router.push('/account')"
         @add="router.push('/trips/new')"
       />

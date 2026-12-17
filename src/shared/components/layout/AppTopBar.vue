@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 
-defineProps<{ title: string }>()
-const emit = defineEmits<{ titleClick: []; account: []; add: [] }>()
+defineProps<{ title: string; unreadCount?: number }>()
+const emit = defineEmits<{ titleClick: []; account: []; add: []; notifications: [] }>()
 </script>
 
 <template>
@@ -10,6 +10,15 @@ const emit = defineEmits<{ titleClick: []; account: []; add: [] }>()
     <button type="button" class="title" @click="emit('titleClick')">
       <span class="title-text ellipsis">{{ title }}</span>
       <AppIcon name="chevronDown" :size="18" :stroke-width="2" class="chevron" />
+    </button>
+    <button
+      type="button"
+      class="icon-btn bell"
+      :aria-label="unreadCount ? `알림 ${unreadCount}개 안 읽음` : '알림'"
+      @click="emit('notifications')"
+    >
+      <AppIcon name="bell" :size="22" :stroke-width="1.8" />
+      <span v-if="unreadCount" class="badge" aria-hidden="true">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
     <button type="button" class="account-btn" @click="emit('account')">계정</button>
     <button type="button" class="icon-btn" aria-label="새 여행 만들기" @click="emit('add')">
@@ -56,6 +65,24 @@ const emit = defineEmits<{ titleClick: []; account: []; add: [] }>()
   display: grid;
   place-items: center;
   color: var(--color-text);
+}
+.bell {
+  position: relative;
+}
+.badge {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-warn);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 .account-btn {
   flex: none;
