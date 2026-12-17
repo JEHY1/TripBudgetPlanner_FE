@@ -77,7 +77,7 @@ router.beforeEach(async (to) => {
       }
       if (auth.user?.id !== userId) return false
     }
-    if (to.name === 'edit-trip' && requestedTrip.completed) return { name: 'home' }
+    if (to.name === 'edit-trip' && requestedTrip.status === 'COMPLETED') return { name: 'home' }
   }
 
   return true

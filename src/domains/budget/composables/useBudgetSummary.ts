@@ -16,10 +16,10 @@ export function useBudgetSummary() {
   const isOver = computed(() => hasBudget.value && remaining.value < 0)
   const rate = computed(() => (hasBudget.value ? spent.value / (budget.value as number) : 0))
 
-  /** 장소별 + 공통 비용 계획 합계 */
+  /** 장소별 + 공통 비용 계획 합계 (미정은 0으로 셈) */
   const allocated = computed(
     () =>
-      current.value.places.reduce((s, p) => s + p.plannedCost, 0) +
+      current.value.places.reduce((s, p) => s + (p.plannedCost ?? 0), 0) +
       Object.values(current.value.commonPlans).reduce((s, v) => s + v, 0),
   )
 

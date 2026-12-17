@@ -50,11 +50,9 @@ export function useReportCharts() {
   const placeRows = computed(() => {
     const placeItems = places.value.map((p) => ({ key: p.id, name: p.name, plan: p.plannedCost, spent: p.spent }))
     const removedItems = current.value.removedPlaces.flatMap((place) => {
-      const spent = place.attractionId
-        ? expenses.value
-            .filter((expense) => expense.attractionId === place.attractionId)
-            .reduce((sum, expense) => sum + expense.amount, 0)
-        : 0
+      const spent = expenses.value
+        .filter((expense) => expense.tripPlaceId === place.id)
+        .reduce((sum, expense) => sum + expense.amount, 0)
       return spent > 0
         ? [{ key: place.id, name: place.name, plan: place.plannedCost, spent }]
         : []
@@ -62,26 +60,27 @@ export function useReportCharts() {
     const commonItems = COMMON_COST_ORDER.map((key) => ({
       key,
       name: COMMON_COSTS[key].name,
-      plan: current.value.commonPlans[key],
-      spent: expenses.value.filter((e) => !e.attractionId && commonKeyOf(e) === key).reduce((s, e) => s + e.amount, 0),
-    })).filter((c) => c.plan > 0 || c.spent > 0)
+      plan: current.value.commonPlans[key] as number | null,
+      spent: expenses.value.filter((e) => !e.tripPlaceId && commonKeyOf(e) === key).reduce((s, e) => s + e.amount, 0),
+    })).filter((c) => (c.plan ?? 0) > 0 || c.spent > 0)
 
     const items = [...placeItems, ...removedItems, ...commonItems]
-    const scale = Math.max(1, ...items.map((i) => Math.max(i.plan, i.spent)))
+    const scale = Math.max(1, ...items.map((i) => Math.max(i.plan ?? 0, i.spent)))
 
     return items.map((i) => {
-      const diff = i.plan - i.spent
-      let note = `계획 ${formatWon(i.plan)}`
-      if (i.plan === 0) note = '계획 없이 쓴 돈'
+      const plan = i.plan ?? 0
+      const diff = plan - i.spent
+      let note = `계획 ${formatWon(plan)}`
+      if (i.plan === null || plan === 0) note = '계획 없이 쓴 돈'
       else if (diff > 0) note += ` · ${formatWon(diff)} 남음`
       else if (diff < 0) note += ` · ${formatWon(-diff)} 더 씀`
       else note += ' · 계획대로'
       return {
         ...i,
         spentText: formatWon(i.spent),
-        planW: toPercentWidth(i.plan / scale),
+        planW: toPercentWidth(plan / scale),
         spentW: toPercentWidth(i.spent / scale),
-        color: i.plan > 0 && i.spent > i.plan ? 'var(--color-warn)' : 'var(--color-brand)',
+        color: plan > 0 && i.spent > plan ? 'var(--color-warn)' : 'var(--color-brand)',
         note,
       }
     })
@@ -90,9 +89,9 @@ export function useReportCharts() {
   /* ---------- 일자별 ---------- */
   const dayCols = computed(() => {
     const dates = [...tripDates.value]
-    const outside = expenses.value.filter((e) => !dates.includes(e.date))
+    const outside = expenses.value.filter((e) => !dates.includes(e.spentOn))
     const cols = dates.map((date, i) => {
-      const amount = expenses.value.filter((e) => e.date === date).reduce((s, e) => s + e.amount, 0)
+      const amount = expenses.value.filter((e) => e.spentOn === date).reduce((s, e) => s + e.amount, 0)
       return { key: date, label: `${i + 1}일차`, full: `${i + 1}일차 · ${formatLongDay(date)}`, amount }
     })
     if (outside.length) {

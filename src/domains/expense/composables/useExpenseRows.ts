@@ -24,10 +24,10 @@ export function commonKeyOf(expense: Pick<Expense, 'category'>): CommonCostKey {
 }
 
 export function expenseTargetName(expense: Expense): string {
-  if (expense.attractionId) {
+  if (expense.tripPlaceId) {
     const workspace = useTripStore().current
     const saved = [...workspace.places, ...workspace.removedPlaces].find(
-      (place) => place.attractionId === expense.attractionId,
+      (place) => place.id === expense.tripPlaceId,
     )
     return saved?.name ?? '알 수 없는 장소'
   }
@@ -36,7 +36,7 @@ export function expenseTargetName(expense: Expense): string {
 
 export function toExpenseRow(expense: Expense, withDate = true): ExpenseRow {
   const category = EXPENSE_CATEGORIES[expense.category]
-  const metaParts = [withDate ? formatMonthDay(expense.date) : null, category.label, expense.memo || null]
+  const metaParts = [withDate ? formatMonthDay(expense.spentOn) : null, category.label, expense.memo || null]
   return {
     id: expense.id,
     name: expenseTargetName(expense),
@@ -52,7 +52,12 @@ export function useExpenseRows() {
   const { current } = storeToRefs(useTripStore())
 
   const sorted = computed(() =>
-    [...current.value.expenses].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
+    [...current.value.expenses].sort(
+      (a, b) =>
+        b.spentOn.localeCompare(a.spentOn) ||
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.id.localeCompare(a.id),
+    ),
   )
   const rows = computed(() => sorted.value.map((e) => toExpenseRow(e)))
 

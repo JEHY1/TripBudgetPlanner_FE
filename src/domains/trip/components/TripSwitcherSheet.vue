@@ -6,17 +6,41 @@ import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import { useTripStore } from '../stores/tripStore'
 import type { Trip } from '../types'
 import { formatMonthDayWithWeekday, todaySeoulISO } from '@/shared/utils/date'
+import { ApiError } from '@/shared/api/client'
 
 const emit = defineEmits<{ close: []; create: []; edit: [tripId: string] }>()
 const tripStore = useTripStore()
 const { trips, trip: currentTrip } = storeToRefs(tripStore)
 const pendingId = ref<string | null>(null)
+const confirmDeleteId = ref<string | null>(null)
 const error = ref<string | null>(null)
 
 function statusOf(t: Trip) {
   if (t.status === 'COMPLETED') return '결산 완료'
   if (t.status === 'PLANNING') return '준비 중'
   return todaySeoulISO() > t.endDate ? '기간 종료 · 결산 대기' : '여행 중'
+}
+
+function deleteErrorText(cause: unknown) {
+  if (!(cause instanceof ApiError)) return '여행을 삭제하지 못했어요. 다시 시도해 주세요.'
+  if (cause.code === 'VERSION_CONFLICT') return '여행 정보가 다른 곳에서 바뀌었어요. 최신 정보를 확인하고 다시 삭제해 주세요.'
+  if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없어요. 다시 시도해 주세요.'
+  return '여행을 삭제하지 못했어요. 다시 시도해 주세요.'
+}
+
+async function remove(id: string) {
+  if (pendingId.value) return
+  pendingId.value = id
+  error.value = null
+  try {
+    await tripStore.deleteTrip(id)
+    confirmDeleteId.value = null
+    if (trips.value.length === 0) emit('create')
+  } catch (cause) {
+    error.value = deleteErrorText(cause)
+  } finally {
+    pendingId.value = null
+  }
 }
 
 async function select(id: string) {
@@ -58,7 +82,7 @@ async function select(id: string) {
           <AppIcon v-if="t.id === currentTrip.id" name="check" :size="20" :stroke-width="2.4" class="check" />
         </button>
         <button
-          v-if="!t.completed"
+          v-if="t.status !== 'COMPLETED'"
           type="button"
           class="edit"
           :aria-label="`${t.name} 편집`"
@@ -66,6 +90,24 @@ async function select(id: string) {
         >
           편집
         </button>
+        <button
+          type="button"
+          class="delete"
+          :aria-label="`${t.name} 삭제`"
+          :disabled="!!pendingId"
+          @click="confirmDeleteId = confirmDeleteId === t.id ? null : t.id"
+        >
+          삭제
+        </button>
+        <div v-if="confirmDeleteId === t.id" class="confirm" role="alertdialog" :aria-label="`${t.name} 삭제 확인`">
+          <p>‘{{ t.name }}’ 여행을 삭제할까요? 삭제한 여행은 목록에서 사라지고 다시 열 수 없어요.</p>
+          <div class="confirm-actions">
+            <button type="button" class="cancel" :disabled="!!pendingId" @click="confirmDeleteId = null">취소</button>
+            <button type="button" class="danger" :disabled="!!pendingId" @click="remove(t.id)">
+              {{ pendingId === t.id ? '삭제 중…' : '삭제' }}
+            </button>
+          </div>
+        </div>
       </li>
     </ul>
     <p v-if="trips.length === 0" class="empty">아직 여행이 없어요. 새 여행을 만들어 보세요.</p>
@@ -97,8 +139,43 @@ async function select(id: string) {
 }
 .trips li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+.delete {
+  flex: none;
+  min-width: 48px;
+  min-height: 44px;
+  border-radius: 12px;
+  color: var(--color-danger);
+  font-size: 13px;
+  font-weight: 700;
+}
+.confirm {
+  flex-basis: 100%;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--color-danger-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.confirm-actions button {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+.confirm-actions .danger {
+  background: var(--color-danger);
+  color: #fff;
 }
 .trip {
   flex: 1;

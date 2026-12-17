@@ -12,9 +12,9 @@ const emit = defineEmits<{ detail: []; add: [] }>()
     <button type="button" class="main" @click="emit('detail')">
       <span class="thumb"><PlaceThumb :src="attraction.image" :alt="attraction.name" /></span>
       <span class="text">
-        <small class="type">{{ attraction.type }}</small>
+        <small class="type">{{ attraction.type ?? '관광지' }}</small>
         <b class="name">{{ attraction.name }}</b>
-        <span class="desc">{{ attraction.description }}</span>
+        <span v-if="attraction.description" class="desc">{{ attraction.description }}</span>
       </span>
     </button>
     <button

@@ -13,7 +13,8 @@ export interface AllocRow {
   target: AllocTarget
   name: string
   color: string
-  plan: number
+  /** 계획 금액 (null = 미정) */
+  plan: number | null
   spent: number
   val: string
   valMuted: boolean
@@ -22,17 +23,17 @@ export interface AllocRow {
   sub: string
 }
 
-function toRow(target: AllocTarget, name: string, color: string, plan: number, spent: number): AllocRow {
-  const over = plan > 0 && spent > plan
+function toRow(target: AllocTarget, name: string, color: string, plan: number | null, spent: number): AllocRow {
+  const over = plan !== null && plan > 0 && spent > plan
   return {
     target,
     name,
     color,
     plan,
     spent,
-    val: plan > 0 ? formatWon(plan) : '미정',
-    valMuted: plan === 0,
-    barW: toPercentWidth(plan > 0 ? spent / plan : 0),
+    val: plan !== null ? formatWon(plan) : '미정',
+    valMuted: plan === null || plan === 0,
+    barW: toPercentWidth(plan !== null && plan > 0 ? spent / plan : 0),
     over,
     sub: `쓴 돈 ${formatWon(spent)}`,
   }
@@ -58,14 +59,16 @@ export function useBudgetAllocations() {
   const commonRows = computed(() =>
     COMMON_COST_ORDER.map((key) => {
       const spent = current.value.expenses
-        .filter((e) => !e.attractionId && commonKeyOf(e) === key)
+        .filter((e) => !e.tripPlaceId && commonKeyOf(e) === key)
         .reduce((s, e) => s + e.amount, 0)
       return toRow({ kind: 'common', id: key }, COMMON_COSTS[key].name, COMMON_ALLOC_COLORS[key], current.value.commonPlans[key], spent)
     }),
   )
 
   const segments = computed(() =>
-    [...placeRows.value, ...commonRows.value].filter((r) => r.plan > 0).map((r) => ({ key: r.name, flex: r.plan, color: r.color })),
+    [...placeRows.value, ...commonRows.value].flatMap((r) =>
+      r.plan !== null && r.plan > 0 ? [{ key: r.name, flex: r.plan, color: r.color }] : [],
+    ),
   )
 
   return { placeRows, commonRows, segments }

@@ -9,12 +9,13 @@ import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useToast } from '@/shared/composables/useToast'
 import { formatWon } from '@/shared/utils/format'
 import { MAX_AMOUNT } from '@/shared/composables/useAmountInput'
-import { getAttraction, type AttractionDto } from '@/domains/trip/api'
+import { getAttraction } from '@/domains/trip/api'
+import { toAttraction } from '../mappers'
 import type { Attraction } from '../types'
 import { ApiError } from '@/shared/api/client'
 
-const COST_PRESETS = [
-  { label: '미정', value: 0 },
+const COST_PRESETS: Array<{ label: string; value: number | null }> = [
+  { label: '미정', value: null },
   { label: '1만', value: 10_000 },
   { label: '2만', value: 20_000 },
   { label: '3만', value: 30_000 },
@@ -22,7 +23,7 @@ const COST_PRESETS = [
 ]
 
 const props = defineProps<{ attractionId: string }>()
-const emit = defineEmits<{ close: []; record: [attractionId: string] }>()
+const emit = defineEmits<{ close: []; record: [tripPlaceId: string] }>()
 
 const tripStore = useTripStore()
 const { places } = useSavedPlaces()
@@ -34,22 +35,12 @@ const loading = ref(false)
 const mutating = ref(false)
 const error = ref<string | null>(null)
 
-const plannedCost = ref(0)
+/** 담을 때 저장할 예상 비용 (null = 미정) */
+const plannedCost = ref<number | null>(null)
 const customInput = ref('')
 const visitedOn = ref('')
-
-function mapAttraction(dto: AttractionDto): Attraction {
-  const region = tripStore.regions.find((item) => item.id === dto.regionId)?.name ?? ''
-  return {
-    id: dto.id,
-    region,
-    type: dto.type ?? dto.typeId ?? '관광지',
-    name: dto.name,
-    description: dto.description ?? '',
-    image: dto.imageUrl,
-    address: dto.address ?? '',
-  }
-}
+/** 같은 장소 담기 재시도에는 같은 Idempotency-Key를 쓴다. */
+let addIdempotency: { attractionId: string; plannedCost: number | null; key: string } | null = null
 
 const displayedAttraction = computed(() => saved.value?.attraction ?? attraction.value)
 
@@ -62,9 +53,12 @@ async function loadAttraction() {
   loading.value = true
   error.value = null
   try {
-    attraction.value = mapAttraction(await getAttraction(props.attractionId))
-  } catch {
-    error.value = '장소 정보를 불러오지 못했어요.'
+    attraction.value = toAttraction(await getAttraction(props.attractionId), tripStore.regions, tripStore.attractionTypes)
+  } catch (cause) {
+    error.value =
+      cause instanceof ApiError && cause.status === 401
+        ? '로그인이 만료됐어요. 다시 로그인해 주세요.'
+        : '장소 정보를 불러오지 못했어요.'
   } finally {
     loading.value = false
   }
@@ -78,7 +72,7 @@ watch(
   },
 )
 
-function selectPreset(value: number) {
+function selectPreset(value: number | null) {
   plannedCost.value = value
   customInput.value = ''
 }
@@ -86,40 +80,53 @@ function onCustomInput(e: Event) {
   const digits = (e.target as HTMLInputElement).value.replace(/[^0-9]/g, '')
   const value = Math.min(MAX_AMOUNT, Number(digits || 0))
   customInput.value = digits ? value.toLocaleString('ko-KR') : ''
-  plannedCost.value = value
+  plannedCost.value = digits ? value : null
 }
-const isPreset = (value: number) => !customInput.value && plannedCost.value === value
+const isPreset = (value: number | null) => !customInput.value && plannedCost.value === value
+
+/** 장소 쓰기 오류 안내. 분기는 Problem `code`로만 한다. */
+function placeErrorText(cause: unknown, fallback: string) {
+  if (!(cause instanceof ApiError)) return fallback
+  if (cause.code === 'TRIP_COMPLETED') return '완료한 여행은 수정할 수 없어요. 리포트에서 여행을 다시 시작해 주세요.'
+  if (cause.code === 'VERSION_CONFLICT') return '여행 정보가 다른 곳에서 바뀌었어요. 최신 정보로 다시 시도해 주세요.'
+  if (cause.status === 404) return '여행이나 장소를 찾을 수 없어요. 목록을 새로고침했어요.'
+  if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없어요. 다시 시도해 주세요.'
+  if (cause.code === 'IDEMPOTENCY_IN_PROGRESS') return '이전 요청을 처리하고 있어요. 잠시 뒤 다시 시도해 주세요.'
+  return fallback
+}
 
 async function addToTrip() {
   const item = displayedAttraction.value
-  if (!item || mutating.value || tripStore.trip.completed) return
+  if (!item || mutating.value || tripStore.trip.status === 'COMPLETED') return
   mutating.value = true
   error.value = null
+  if (
+    !addIdempotency ||
+    addIdempotency.attractionId !== item.id ||
+    addIdempotency.plannedCost !== plannedCost.value
+  ) {
+    addIdempotency = { attractionId: item.id, plannedCost: plannedCost.value, key: crypto.randomUUID() }
+  }
   try {
-    const savedPlace = await tripStore.addPlace(item.id, plannedCost.value)
+    const savedPlace = await tripStore.addPlace(item.id, addIdempotency.key, plannedCost.value)
+    addIdempotency = null
     toast.show(`${savedPlace.name}을(를) 내 여행에 담았어요.`)
     emit('close')
   } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 409) {
-      try {
-        await tripStore.refreshCurrent()
-        if (saved.value) {
-          toast.show('이미 여행에 담긴 장소예요.')
-          return
-        }
-      } catch {
-        error.value = '저장 결과를 확인하지 못했어요. 다시 불러와 주세요.'
-        return
-      }
+    if (saved.value) {
+      // 담기는 성공했고 이어진 예상 비용 저장만 실패한 경우
+      addIdempotency = null
+      error.value = placeErrorText(cause, '장소는 담았지만 예상 비용은 저장하지 못했어요. 예산 관리에서 다시 정해 주세요.')
+    } else {
+      error.value = placeErrorText(cause, '장소를 저장하지 못했어요. 다시 시도해 주세요.')
     }
-    error.value = '장소를 저장하지 못했어요. 다시 시도해 주세요.'
   } finally {
     mutating.value = false
   }
 }
 
 async function saveVisit() {
-  if (!saved.value || mutating.value || tripStore.trip.completed) return
+  if (!saved.value || mutating.value || tripStore.trip.status === 'COMPLETED') return
   const date = visitedOn.value || null
   if (date && (date < tripStore.trip.startDate || date > tripStore.trip.endDate)) {
     error.value = '방문일은 여행 기간 안에서 선택해 주세요.'
@@ -134,14 +141,14 @@ async function saveVisit() {
     error.value =
       cause instanceof ApiError && cause.code === 'VISIT_DATE_OUTSIDE_TRIP'
         ? '방문일은 여행 기간 안에서 선택해 주세요.'
-        : '방문일을 저장하지 못했어요. 다시 시도해 주세요.'
+        : placeErrorText(cause, '방문일을 저장하지 못했어요. 다시 시도해 주세요.')
   } finally {
     mutating.value = false
   }
 }
 
 async function removeFromTrip() {
-  if (!saved.value || mutating.value || tripStore.trip.completed) return
+  if (!saved.value || mutating.value || tripStore.trip.status === 'COMPLETED') return
   const placeName = saved.value.name
   const placeId = saved.value.id
   mutating.value = true
@@ -150,8 +157,8 @@ async function removeFromTrip() {
     await tripStore.removePlace(placeId)
     toast.show(`${placeName}을(를) 내 여행에서 뺐어요.`)
     emit('close')
-  } catch {
-    error.value = '장소를 제거하지 못했어요. 다시 시도해 주세요.'
+  } catch (cause) {
+    error.value = placeErrorText(cause, '장소를 제거하지 못했어요. 다시 시도해 주세요.')
   } finally {
     mutating.value = false
   }
@@ -161,7 +168,7 @@ async function removeFromTrip() {
 <template>
   <BottomSheet
     :title="displayedAttraction?.name ?? '장소 정보'"
-    :subtitle="displayedAttraction ? `${displayedAttraction.type} · ${saved ? '내 여행에 담긴 장소' : '관광지 정보'}` : ''"
+    :subtitle="displayedAttraction ? `${displayedAttraction.type ?? '관광지'} · ${saved ? '내 여행에 담긴 장소' : '관광지 정보'}` : ''"
     @close="emit('close')"
   >
     <p v-if="loading" class="message">장소 정보를 불러오는 중이에요.</p>
@@ -174,11 +181,11 @@ async function removeFromTrip() {
         <PlaceThumb :src="displayedAttraction.image" :alt="displayedAttraction.name" :icon-size="32" />
       </div>
       <p v-if="displayedAttraction.description" class="desc">{{ displayedAttraction.description }}</p>
-      <p class="addr"><AppIcon name="pin" :size="15" :stroke-width="1.8" />{{ displayedAttraction.address }}</p>
+      <p v-if="displayedAttraction.address" class="addr"><AppIcon name="pin" :size="15" :stroke-width="1.8" />{{ displayedAttraction.address }}</p>
 
       <div v-if="saved" class="stats">
         <div class="stat">
-          <span>예상 비용</span><b>{{ saved.plannedCost > 0 ? formatWon(saved.plannedCost) : '미정' }}</b>
+          <span>예상 비용</span><b>{{ saved.plannedCost !== null ? formatWon(saved.plannedCost) : '미정' }}</b>
         </div>
         <div class="stat">
           <span>쓴 돈</span><b :class="{ over: saved.over }">{{ formatWon(saved.spent) }}</b>
@@ -215,13 +222,11 @@ async function removeFromTrip() {
     </template>
 
     <template #footer>
-      <template v-if="displayedAttraction && saved && !tripStore.trip.completed">
+      <template v-if="displayedAttraction && saved && tripStore.trip.status !== 'COMPLETED'">
         <button
-          v-if="saved.attractionId"
           type="button"
           class="btn primary"
-          :disabled="tripStore.trip.completed"
-          @click="emit('record', saved.attractionId)"
+          @click="emit('record', saved.id)"
         >
           이곳에서 쓴 돈 기록
         </button>
@@ -232,23 +237,23 @@ async function removeFromTrip() {
             type="date"
             :min="tripStore.trip.startDate"
             :max="tripStore.trip.endDate"
-            :disabled="tripStore.trip.completed || mutating"
+            :disabled="mutating"
           />
         </label>
-        <button type="button" class="btn secondary" :disabled="tripStore.trip.completed || mutating" @click="saveVisit">
+        <button type="button" class="btn secondary" :disabled="mutating" @click="saveVisit">
           방문일 저장
         </button>
         <button
           type="button"
           class="btn text"
-          :disabled="tripStore.trip.completed || mutating"
+          :disabled="mutating"
           @click="removeFromTrip"
         >
           내 여행에서 빼기
         </button>
       </template>
       <button
-        v-else-if="displayedAttraction && !tripStore.trip.completed"
+        v-else-if="displayedAttraction && tripStore.trip.status !== 'COMPLETED'"
         type="button"
         class="btn primary"
         :disabled="mutating"

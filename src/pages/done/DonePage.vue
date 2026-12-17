@@ -31,21 +31,20 @@ const type = computed(() => String(route.query.type ?? 'record'))
 
 const content = computed<{ title: string; sub: string; lines: DoneLine[]; actions: DoneAction[] }>(() => {
   if (type.value === 'complete') {
-    const initial = trip.value.initialBudget ?? 0
-    const hasInitial = trip.value.initialBudget !== null
-    const diff = spent.value - initial
+    const initial = trip.value.initialBudget
+    const diff = initial !== null ? spent.value - initial : null
     return {
       title: `${trip.value.name} 결산을 마쳤어요`,
       sub: '수고했어요! 리포트에서 여행을 돌아보세요.',
       lines: [
         { label: '기록한 소비', value: formatWon(spent.value) },
-        hasInitial
+        diff !== null
           ? {
               label: '최초 계획과 비교',
               value: diff > 0 ? `${formatWon(diff)} 더 씀` : diff < 0 ? `${formatWon(-diff)} 아낌` : '계획대로',
               color: diff > 0 ? 'var(--color-warn)' : 'var(--color-brand)',
             }
-          : { label: '최초 계획', value: '없음' },
+          : { label: '최초 예산', value: '미정' },
       ],
       actions: [
         { label: '리포트 보기', to: '/report', primary: true },
@@ -72,13 +71,13 @@ const content = computed<{ title: string; sub: string; lines: DoneLine[]; action
 
   // 소비 기록 완료
   const expense = current.value.expenses.find((e) => e.id === route.query.id)
-  const place = expense?.attractionId
-    ? [...places.value, ...current.value.removedPlaces].find((p) => p.attractionId === expense.attractionId)
+  const place = expense?.tripPlaceId
+    ? [...places.value, ...current.value.removedPlaces].find((p) => p.id === expense.tripPlaceId)
     : undefined
   const lines: DoneLine[] = []
-  if (place && place.plannedCost > 0) {
+  if (place && place.plannedCost !== null && place.plannedCost > 0) {
     const spentAtPlace = current.value.expenses
-      .filter((item) => item.attractionId === place.attractionId)
+      .filter((item) => item.tripPlaceId === place.id)
       .reduce((sum, item) => sum + item.amount, 0)
     const left = place.plannedCost - spentAtPlace
     lines.push({

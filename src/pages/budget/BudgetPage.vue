@@ -45,7 +45,7 @@ async function reopenTrip() {
     <SubPageHeader title="예산 관리" @back="goBack" />
 
     <div class="content no-scrollbar">
-      <div v-if="trip.completed" class="notice">
+      <div v-if="trip.status === 'COMPLETED'" class="notice">
         완료한 여행의 예산은 볼 수만 있어요.
         <button type="button" :disabled="reopening" @click="reopenTrip">다시 시작</button>
       </div>

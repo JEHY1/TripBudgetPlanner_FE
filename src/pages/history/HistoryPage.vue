@@ -42,9 +42,9 @@ const filtered = computed(() => {
 const groups = computed(() => {
   const map = new Map<string, typeof filtered.value>()
   for (const e of filtered.value) {
-    const list = map.get(e.date) ?? []
+    const list = map.get(e.spentOn) ?? []
     list.push(e)
-    map.set(e.date, list)
+    map.set(e.spentOn, list)
   }
   return [...map.entries()].map(([date, list]) => {
     const dayIndex = tripDates.value.indexOf(date)
@@ -58,7 +58,7 @@ const groups = computed(() => {
 })
 
 const summary = computed(() => {
-  const days = new Set(sorted.value.map((e) => e.date)).size
+  const days = new Set(sorted.value.map((e) => e.spentOn)).size
   return sorted.value.length === 0 ? '아직 기록이 없어요' : `${days}일 동안 ${sorted.value.length}건 기록`
 })
 </script>

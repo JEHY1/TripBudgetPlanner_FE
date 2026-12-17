@@ -12,7 +12,7 @@ const emit = defineEmits<{
 }>()
 
 function amountsOf(p: SavedPlaceView) {
-  return p.plannedCost > 0
+  return p.plannedCost !== null
     ? `${formatNumber(p.spent)} / ${formatNumber(p.plannedCost)}원`
     : `${formatNumber(p.spent)}원 · 예상 비용 미정`
 }
