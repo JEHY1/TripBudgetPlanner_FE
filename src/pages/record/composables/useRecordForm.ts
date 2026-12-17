@@ -10,6 +10,9 @@ import type { CommonCostKey, ExpenseCategory } from '@/domains/expense/types'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
 import type { IconName } from '@/shared/components/icon/icons'
 import { formatWon } from '@/shared/utils/format'
+import { ApiError } from '@/shared/api/client'
+import { createIdempotencyKeyHolder } from '@/shared/api/idempotency'
+import type { ExpenseCreateInput, ExpenseUpdateInput } from '@/domains/expense/api'
 
 export type RecordTarget = { kind: 'place'; id: string } | { kind: 'common'; id: CommonCostKey }
 
@@ -109,6 +112,9 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   const outOfRange = computed(() => !tripDates.value.includes(date.value))
   const error = ref<string | null>(null)
+  const pending = ref(false)
+  /** 사용자 제출 1건 = 키 1개. 같은 본문 재제출(결과 불확실)에만 같은 키를 다시 쓴다. */
+  const idempotency = createIdempotencyKeyHolder()
 
   function validate(): boolean {
     if (current.value.trip.status === 'COMPLETED') error.value = '완료한 여행의 소비 기록은 조회만 할 수 있어요.'
@@ -120,16 +126,96 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     return error.value === null
   }
 
-  function save(): string | null {
-    if (!validate() || !target.value) return null
-    return tripStore.saveExpense({
-      id: editingExpense?.id,
-      amount: amountInput.amount.value,
+  function requestBody(): ExpenseCreateInput {
+    const memoText = memo.value.trim()
+    return {
+      tripPlaceId: target.value?.kind === 'place' ? target.value.id : null,
       category: category.value,
-      tripPlaceId: target.value.kind === 'place' ? target.value.id : null,
+      amount: amountInput.amount.value,
       spentOn: date.value,
-      memo: memo.value.trim(),
-    })
+      memo: memoText ? memoText : null,
+    }
+  }
+
+  /** 수정은 바뀐 필드만 보낸다(PATCH는 보낸 필드만 대입). */
+  function changedFields(body: ExpenseCreateInput): ExpenseUpdateInput {
+    const base = tripStore.current.expenses.find((item) => item.id === editingExpense?.id) ?? editingExpense
+    if (!base) return body
+    const patch: ExpenseUpdateInput = {}
+    if (body.tripPlaceId !== base.tripPlaceId) patch.tripPlaceId = body.tripPlaceId
+    if (body.category !== base.category) patch.category = body.category
+    if (body.amount !== base.amount) patch.amount = body.amount
+    if (body.spentOn !== base.spentOn) patch.spentOn = body.spentOn
+    if ((body.memo ?? '') !== base.memo) patch.memo = body.memo
+    return patch
+  }
+
+  const FIELD_MESSAGES: Record<string, string> = {
+    amount: '금액을 다시 확인해 주세요.',
+    spentOn: '날짜를 다시 확인해 주세요.',
+    category: '소비 유형을 다시 골라 주세요.',
+    tripPlaceId: '어디에 썼는지 다시 골라 주세요.',
+    memo: '메모는 500자까지 쓸 수 있어요.',
+  }
+
+  /** 오류 `code`별 안내. 결과가 불확실한 오류만 같은 키를 남겨 재제출을 안전하게 한다. */
+  function messageFor(failure: unknown): string {
+    if (!(failure instanceof ApiError)) return '저장하지 못했어요. 다시 시도해 주세요.'
+    switch (failure.code) {
+      case 'EXPENSE_DATE_IN_FUTURE':
+        return '미래 날짜에는 기록할 수 없어요.'
+      case 'INVALID_TRIP_PLACE':
+        target.value = null
+        return '선택한 장소가 여행에서 빠졌어요. 장소 목록을 새로 불러왔으니 다시 골라 주세요.'
+      case 'VALIDATION_ERROR': {
+        const field = Object.keys(failure.fieldErrors()).find((key) => key in FIELD_MESSAGES)
+        return field ? FIELD_MESSAGES[field] : '입력한 내용을 다시 확인해 주세요.'
+      }
+      case 'TRIP_COMPLETED':
+        return '완료한 여행이라 기록할 수 없어요. 여행을 다시 시작한 뒤 기록해 주세요.'
+      case 'VERSION_CONFLICT':
+        return '다른 곳에서 이 기록이 바뀌었어요. 최신 내용을 불러왔으니 다시 저장하면 지금 입력한 내용으로 바뀌어요.'
+      case 'RESOURCE_NOT_FOUND':
+        return isEdit ? '이미 삭제된 기록이에요.' : '여행을 찾을 수 없어요. 목록을 새로 불러왔어요.'
+      case 'IDEMPOTENCY_KEY_REUSED':
+        return '같은 요청이 다른 내용으로 처리된 적이 있어요. 내역을 확인한 뒤 다시 기록해 주세요.'
+      case 'IDEMPOTENCY_IN_PROGRESS':
+        return '아직 저장 중이에요. 잠시 후 다시 눌러 주세요.'
+      case 'NETWORK_ERROR':
+        return '연결이 불안정해 저장 결과를 확인하지 못했어요. 다시 누르면 같은 기록으로 안전하게 다시 보내요.'
+      default:
+        if (failure.status >= 500 || failure.status === 429) {
+          return '서버가 잠시 응답하지 않아요. 다시 누르면 같은 기록으로 안전하게 다시 보내요.'
+        }
+        return '저장하지 못했어요. 다시 시도해 주세요.'
+    }
+  }
+
+  /** 저장 성공 시 소비 ID, 실패 시 null (오류는 `error`에 남는다) */
+  async function save(): Promise<string | null> {
+    if (pending.value || !validate() || !target.value) return null
+    const body = requestBody()
+    pending.value = true
+    try {
+      if (editingExpense) {
+        const saved = await tripStore.updateExpense(editingExpense.id, changedFields(body))
+        return saved.id
+      }
+      const created = await tripStore.createExpense(body, idempotency.keyFor(body))
+      idempotency.reset()
+      return created.id
+    } catch (failure) {
+      // 결과가 불확실하면 키를 남겨 같은 본문 재제출이 같은 결과를 받게 한다.
+      if (!(failure instanceof ApiError) || !isUncertain(failure)) idempotency.reset()
+      error.value = messageFor(failure)
+      return null
+    } finally {
+      pending.value = false
+    }
+  }
+
+  function isUncertain(failure: ApiError) {
+    return failure.status === 0 || failure.status >= 500 || failure.status === 429 || failure.code === 'IDEMPOTENCY_IN_PROGRESS'
   }
 
   return {
@@ -148,6 +234,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     hint,
     outOfRange,
     error,
+    pending,
     save,
   }
 }
