@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { pendingReceiptIds } from '@/domains/receipt/pendingReceipts'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
@@ -17,6 +19,11 @@ import { formatWon } from '@/shared/utils/format'
 const router = useRouter()
 const tripStore = useTripStore()
 const { current } = storeToRefs(tripStore)
+const auth = useAuthStore()
+/** 검토를 기다리는 영수증 (목록 API가 없어 이 기기에 남긴 ID로만 안다) */
+const pendingReceipts = computed(() =>
+  auth.user && current.value.trip.id ? pendingReceiptIds(auth.user.id, current.value.trip.id) : [],
+)
 const reloading = ref(false)
 const migrating = ref(false)
 
@@ -113,6 +120,11 @@ const summary = computed(() => {
         <template v-if="pendingFailed">일부는 날짜·장소를 확인해야 해서 아직 옮기지 못했어요.</template>
       </span>
       <button type="button" :disabled="migrating || !!current.expensesError" @click="retryMigration">다시 시도</button>
+    </div>
+
+    <div v-if="pendingReceipts.length > 0" class="notice">
+      <span>확인을 기다리는 영수증이 {{ pendingReceipts.length }}건 있어요.</span>
+      <button type="button" @click="router.push({ path: '/receipt', query: { id: pendingReceipts[0] } })">확인하기</button>
     </div>
 
     <div class="search-wrap">

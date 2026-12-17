@@ -1105,6 +1105,20 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
+  /** 다른 API(영수증 확정 등)가 만든 소비를 원장에 반영한다. */
+  function applyExpense(expense: Expense) {
+    const valid = validateExpense(expense)
+    upsertExpense(valid.tripId, valid)
+  }
+
+  /** 소비 한 건을 서버에서 다시 받아 반영한다(예: `RECEIPT_ALREADY_CONFIRMED`의 기존 소비). */
+  async function loadExpense(tripId: string, expenseId: string): Promise<Expense> {
+    const requestOwner = ownerId
+    const expense = validateExpense(await getExpense(tripId, expenseId))
+    if (ownerId === requestOwner) upsertExpense(tripId, expense)
+    return expense
+  }
+
   /** 소비 소프트 삭제. 이미 지워진 소비(404)는 삭제 성공과 같게 본다. */
   async function deleteExpense(expenseId: string) {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
@@ -1279,6 +1293,8 @@ export const useTripStore = defineStore('trip', () => {
     updateExpense,
     deleteExpense,
     retryLocalExpenseMigration,
+    applyExpense,
+    loadExpense,
     resetDemo,
   }
 })
