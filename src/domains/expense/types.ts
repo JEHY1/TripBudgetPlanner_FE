@@ -9,6 +9,11 @@ export interface Expense {
   tripId: string
   /** 소비한 장소 (null = 여행 공통 비용, category로 귀속) */
   tripPlaceId: string | null
+  /**
+   * 연결 장소 이름 스냅샷. 장소가 여행에서 빠져도 남는다. `tripPlaceId`가 null이면 null(공통 비용).
+   * 백엔드 V6 이전 응답이나 이 기기에만 남은 옛 소비에는 없을 수 있어 읽을 때 null로 맞춘다.
+   */
+  placeName: string | null
   receiptId: string | null
   category: ExpenseCategory
   amount: number

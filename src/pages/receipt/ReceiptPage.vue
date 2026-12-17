@@ -8,7 +8,6 @@ import ChipButton from '@/shared/components/form/ChipButton.vue'
 import TargetOptionItem from '@/pages/record/components/TargetOptionItem.vue'
 import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { CATEGORY_ORDER, COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import type { ExpenseCategory } from '@/domains/expense/types'
@@ -18,17 +17,18 @@ import {
   getReceipt,
   getReceiptImage,
   isReceiptPending,
+  listAllReceipts,
   pollReceipt,
   retryReceipt,
   uploadReceipt,
   type ReceiptConfirmInput,
   type ReceiptDto,
+  UNSETTLED_RECEIPT_STATUSES,
 } from '@/domains/receipt/api'
-import { addPendingReceipt, removePendingReceipt } from '@/domains/receipt/pendingReceipts'
 import { ApiError } from '@/shared/api/client'
 import { createIdempotencyKeyHolder, isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
 import { useToast } from '@/shared/composables/useToast'
-import { todaySeoulISO } from '@/shared/utils/date'
+import { formatMonthDay, seoulISODate, todaySeoulISO } from '@/shared/utils/date'
 import { formatWon } from '@/shared/utils/format'
 
 /** 신뢰도가 이 값보다 낮은 OCR 필드는 "확인 필요"로 표시한다. */
@@ -37,7 +37,6 @@ const LOW_CONFIDENCE = 0.8
 const route = useRoute()
 const router = useRouter()
 const tripStore = useTripStore()
-const auth = useAuthStore()
 const { trip } = storeToRefs(tripStore)
 const { places } = useSavedPlaces()
 const toast = useToast()
@@ -63,7 +62,6 @@ const memo = ref('')
 const category = ref<ExpenseCategory>('food')
 const target = ref<RecordTarget | null>(null)
 
-const userId = computed(() => auth.user?.id ?? '')
 const tripId = computed(() => trip.value.id)
 
 function leave() {
@@ -74,6 +72,47 @@ function leave() {
 
 function setReceiptQuery(id: string) {
   void router.replace({ query: { ...route.query, id } })
+}
+
+/* ---------- 이어서 확인할 영수증 (서버 목록) ---------- */
+
+const unsettled = ref<ReceiptDto[]>([])
+const unsettledLoading = ref(false)
+const unsettledError = ref(false)
+
+/** 확정·취소·만료 전 영수증을 `GET /trips/{tripId}/receipts`로 끝 페이지까지 받는다. */
+async function loadUnsettled() {
+  const id = tripId.value
+  if (!id || trip.value.status === 'COMPLETED') return
+  unsettledLoading.value = true
+  unsettledError.value = false
+  try {
+    const items = await listAllReceipts(id, { status: UNSETTLED_RECEIPT_STATUSES })
+    if (id === tripId.value) unsettled.value = items
+  } catch {
+    if (id === tripId.value) unsettledError.value = true
+  } finally {
+    unsettledLoading.value = false
+  }
+}
+
+const UNSETTLED_LABELS: Partial<Record<ReceiptDto['status'], string>> = {
+  UPLOADED: '읽는 중',
+  PROCESSING: '읽는 중',
+  REVIEW_REQUIRED: '확인 필요',
+  FAILED: '읽기 실패',
+}
+
+function unsettledTitle(item: ReceiptDto) {
+  const amount = item.totalAmount !== null && item.currency === 'KRW' ? ` · ${formatWon(item.totalAmount)}` : ''
+  return `${item.merchantName ?? '영수증'}${amount}`
+}
+
+function openUnsettled(item: ReceiptDto) {
+  if (busy.value) return
+  error.value = null
+  setReceiptQuery(item.id)
+  applyReceipt(item)
 }
 
 /* ---------- 업로드 ---------- */
@@ -99,7 +138,6 @@ async function onFile(event: Event) {
   try {
     const result = await uploadReceipt(tripId.value, file, key)
     uploadKeys.reset()
-    addPendingReceipt(userId.value, tripId.value, result.receipt.id)
     setReceiptQuery(result.receipt.id)
     await waitForOcr(result.receipt.id, result.retryAfterSeconds ?? result.receipt.pollAfterSeconds)
   } catch (failure) {
@@ -157,7 +195,6 @@ function applyReceipt(next: ReceiptDto) {
     return
   }
   // CONFIRMED / CANCELLED / EXPIRED: 더 이상 검토할 수 없다.
-  removePendingReceipt(userId.value, next.tripId, next.id)
   phase.value = 'closed'
 }
 
@@ -230,7 +267,6 @@ async function cancel() {
       return
     }
   }
-  removePendingReceipt(userId.value, tripId.value, current.id)
   busy.value = false
   leave()
 }
@@ -305,13 +341,11 @@ async function confirm() {
     const result = await confirmReceipt(tripId.value, current.id, body, confirmKeys.keyFor(body))
     confirmKeys.reset()
     tripStore.applyExpense(result.expense)
-    removePendingReceipt(userId.value, tripId.value, current.id)
     await router.replace({ path: '/done', query: { type: 'record', id: result.expense.id } })
   } catch (failure) {
     if (failure instanceof ApiError && failure.code === 'RECEIPT_ALREADY_CONFIRMED' && failure.expenseId) {
       // 이미 확정됨: 기존 소비를 보여주고 두 번째 소비를 만들지 않는다.
       confirmKeys.reset()
-      removePendingReceipt(userId.value, tripId.value, current.id)
       await tripStore.loadExpense(tripId.value, failure.expenseId).catch(() => undefined)
       await router.replace({ path: '/done', query: { type: 'record', id: failure.expenseId } })
       return
@@ -337,13 +371,15 @@ async function confirm() {
 
 onMounted(async () => {
   const id = typeof route.query.id === 'string' ? route.query.id : null
-  if (!id) return
+  if (!id) {
+    void loadUnsettled()
+    return
+  }
   phase.value = 'processing'
   try {
     applyReceipt(await getReceipt(tripId.value, id))
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 404) {
-      removePendingReceipt(userId.value, tripId.value, id)
       phase.value = 'closed'
     } else {
       phase.value = 'loadError'
@@ -372,7 +408,7 @@ const closedText = computed(() => {
 
 <template>
   <FullScreenLayout>
-    <!-- 뒤로가기는 영수증을 지우지 않는다. 확정 전 영수증은 내역 화면에서 이어서 확인할 수 있다. -->
+    <!-- 뒤로가기는 영수증을 지우지 않는다. 확정 전 영수증은 서버 영수증 목록으로 이 화면과 내역 화면에서 이어서 확인할 수 있다. -->
     <SubPageHeader title="영수증으로 기록" @back="leave" />
 
     <div v-if="trip.status === 'COMPLETED'" class="center">
@@ -396,6 +432,25 @@ const closedText = computed(() => {
       <p class="hint">JPG·PNG·WebP, 10MB 이하</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button type="button" class="link" @click="manualEntry">카메라를 쓸 수 없나요? 직접 기록하기</button>
+
+      <section v-if="unsettled.length > 0 || unsettledError" class="unsettled" aria-label="확인을 기다리는 영수증">
+        <h3>확인을 기다리는 영수증 <span>{{ unsettled.length }}</span></h3>
+        <p v-if="unsettledError" class="note" role="alert">
+          영수증 목록을 불러오지 못했어요.
+          <button type="button" class="inline-link" :disabled="unsettledLoading" @click="loadUnsettled">다시 시도</button>
+        </p>
+        <button
+          v-for="item in unsettled"
+          :key="item.id"
+          type="button"
+          class="unsettled-item"
+          :disabled="busy"
+          @click="openUnsettled(item)"
+        >
+          <span class="ellipsis">{{ unsettledTitle(item) }}</span>
+          <small>{{ formatMonthDay(seoulISODate(item.uploadedAt)) }} 올림 · {{ UNSETTLED_LABELS[item.status] }}</small>
+        </button>
+      </section>
     </div>
 
     <!-- 2. OCR 대기 -->
@@ -484,6 +539,37 @@ const closedText = computed(() => {
 </template>
 
 <style scoped>
+.unsettled {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.unsettled h3 span {
+  color: var(--color-brand);
+}
+.unsettled-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--color-bg);
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+}
+.unsettled-item small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-faint);
+}
+.inline-link {
+  font-weight: 700;
+  color: var(--color-brand);
+  text-decoration: underline;
+}
 .center {
   flex: 1;
   display: flex;

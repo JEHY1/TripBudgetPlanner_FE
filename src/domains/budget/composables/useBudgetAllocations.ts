@@ -6,6 +6,7 @@ import { commonKeyOf } from '@/domains/expense/composables/useExpenseRows'
 import { PLACE_ALLOC_COLORS, COMMON_ALLOC_COLORS, COMMON_COSTS, COMMON_COST_ORDER } from '@/domains/expense/constants'
 import type { CommonCostKey } from '@/domains/expense/types'
 import { formatWon, toPercentWidth } from '@/shared/utils/format'
+import { isOverBudget } from '../overBudget'
 
 export type AllocTarget = { kind: 'place'; id: string } | { kind: 'common'; id: CommonCostKey }
 
@@ -24,7 +25,7 @@ export interface AllocRow {
 }
 
 function toRow(target: AllocTarget, name: string, color: string, plan: number | null, spent: number): AllocRow {
-  const over = plan !== null && plan > 0 && spent > plan
+  const over = isOverBudget(spent, plan)
   return {
     target,
     name,

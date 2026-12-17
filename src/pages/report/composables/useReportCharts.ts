@@ -7,6 +7,7 @@ import type { CommonCostKey } from '@/domains/expense/types'
 import type { ReportSummaryDto } from '@/domains/report/api'
 import { formatLongDay, formatMonthDay } from '@/shared/utils/date'
 import { formatWon, toPercentWidth } from '@/shared/utils/format'
+import { isOverBudget } from '@/domains/budget/overBudget'
 
 interface PlaceItem {
   key: string
@@ -106,7 +107,7 @@ export function useReportCharts(summary: Ref<ReportSummaryDto | null>) {
         spentText: formatWon(i.spent),
         planW: toPercentWidth(plan / scale),
         spentW: toPercentWidth(i.spent / scale),
-        color: plan > 0 && i.spent > plan ? 'var(--color-warn)' : 'var(--color-brand)',
+        color: isOverBudget(i.spent, i.plan) ? 'var(--color-warn)' : 'var(--color-brand)',
         note,
       }
     })
