@@ -2,7 +2,13 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import type { SavedPlace } from '@/domains/place/types'
-import type { CommonCostKey, Expense } from '@/domains/expense/types'
+import type { Expense } from '@/domains/expense/types'
+import {
+  getBudget,
+  updateBudget as updateBudgetRequest,
+  type BudgetSummaryDto,
+  type BudgetUpdateInput,
+} from '@/domains/budget/api'
 import {
   addTripPlace as addTripPlaceRequest,
   completeTrip as completeTripRequest,
@@ -32,12 +38,16 @@ export interface TripWorkspace {
   places: SavedPlace[]
   removedPlaces: SavedPlace[]
   expenses: Expense[]
-  commonPlans: Record<CommonCostKey, number>
+  /** 서버 예산 요약 (`GET /trips/{tripId}/budget`). 아직 못 불러왔으면 null */
+  budget: BudgetSummaryDto | null
+  /** 예산 요약을 불러오지 못한 이유(오류 코드). 여행 화면 전체를 막지 않는다. */
+  budgetError: string | null
 }
 
 interface LocalTripData {
   currentId: string
-  extras: Record<string, Pick<TripWorkspace, 'expenses' | 'commonPlans' | 'removedPlaces'>>
+  /** v2 이전 데이터에는 로컬 `commonPlans`가 있을 수 있으나 서버 예산으로 옮긴 뒤로는 읽지 않는다. */
+  extras: Record<string, Pick<TripWorkspace, 'expenses' | 'removedPlaces'>>
 }
 
 /** v1 로컬 데이터의 소비 모양 (`attractionId`, `date`, 숫자 `createdAt`) */
@@ -72,7 +82,8 @@ const EMPTY_WORKSPACE: TripWorkspace = {
   places: [],
   removedPlaces: [],
   expenses: [],
-  commonPlans: { lodging: 0, transport: 0, etc: 0 },
+  budget: null,
+  budgetError: null,
 }
 
 const LOCAL_KEY_PREFIX = 'enjoytrip:trip-data:v2:'
@@ -174,6 +185,53 @@ function isISODate(value: string) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
+function isAmount(value: unknown, allowNegative = false): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && (allowNegative || value >= 0)
+}
+
+function isNullableAmount(value: unknown, allowNegative = false) {
+  return value === null || isAmount(value, allowNegative)
+}
+
+const COMMON_COST_TYPES = ['transport', 'lodging', 'etc'] as const
+
+/** 계약 `BudgetSummary` 모양을 확인한다. nullable 필드는 null 그대로 둔다. */
+function validateBudgetSummary(dto: BudgetSummaryDto): BudgetSummaryDto {
+  const valid =
+    !!dto &&
+    isNullableAmount(dto.budget) &&
+    isNullableAmount(dto.initialBudget) &&
+    isAmount(dto.spent) &&
+    isNullableAmount(dto.remaining, true) &&
+    (dto.spentRate === null || (typeof dto.spentRate === 'number' && dto.spentRate >= 0)) &&
+    isAmount(dto.allocated) &&
+    isNullableAmount(dto.unallocated, true) &&
+    isNullableAmount(dto.initialAllocated) &&
+    (dto.initialPlanFrozenAt === null || typeof dto.initialPlanFrozenAt === 'string') &&
+    Array.isArray(dto.places) &&
+    dto.places.every(
+      (row) =>
+        typeof row.tripPlaceId === 'string' &&
+        typeof row.name === 'string' &&
+        isNullableAmount(row.plannedCost) &&
+        isNullableAmount(row.initialPlannedCost) &&
+        typeof row.includedInInitialPlan === 'boolean' &&
+        isAmount(row.spent),
+    ) &&
+    Array.isArray(dto.commonCosts) &&
+    dto.commonCosts.length === COMMON_COST_TYPES.length &&
+    dto.commonCosts.every(
+      (row, index) =>
+        row.costType === COMMON_COST_TYPES[index] &&
+        isNullableAmount(row.plannedCost) &&
+        isNullableAmount(row.initialPlannedCost) &&
+        isAmount(row.spent),
+    ) &&
+    isAmount(dto.version)
+  if (!valid) throw new Error('INVALID_BUDGET_RESPONSE')
+  return dto
+}
+
 export const useTripStore = defineStore('trip', () => {
   const workspaces = ref<TripWorkspace[]>([])
   const currentId = ref('')
@@ -263,9 +321,9 @@ export const useTripStore = defineStore('trip', () => {
   function saveLocalData() {
     if (!initialized.value || !ownerId) return
     const extras = Object.fromEntries(
-      workspaces.value.map(({ trip: workspaceTrip, expenses, commonPlans, removedPlaces }) => [
+      workspaces.value.map(({ trip: workspaceTrip, expenses, removedPlaces }) => [
         workspaceTrip.id,
-        { expenses, commonPlans, removedPlaces },
+        { expenses, removedPlaces },
       ]),
     )
     try {
@@ -289,8 +347,18 @@ export const useTripStore = defineStore('trip', () => {
 
   watch([workspaces, currentId], saveLocalData, { deep: true })
 
+  /** 예산 요약은 실패해도 여행 화면 전체를 막지 않도록 결과/오류를 따로 돌려준다. */
+  async function fetchBudget(id: string): Promise<Pick<TripWorkspace, 'budget' | 'budgetError'>> {
+    try {
+      const { summary } = await getBudget(id)
+      return { budget: validateBudgetSummary(summary), budgetError: null }
+    } catch (error) {
+      return { budget: null, budgetError: errorCode(error) }
+    }
+  }
+
   async function loadCurrentWorkspace(id: string) {
-    const [tripDto, placeDtos] = await Promise.all([getTrip(id), listTripPlaces(id)])
+    const [tripDto, placeDtos, budgetState] = await Promise.all([getTrip(id), listTripPlaces(id), fetchBudget(id)])
     if (tripDto.id !== id) throw new Error('TRIP_ID_MISMATCH')
     const activeDtos = placeDtos.filter((place) => place.removedAt === null)
     const previousRemoved =
@@ -305,11 +373,18 @@ export const useTripStore = defineStore('trip', () => {
     const places = activeDtos.map(toSavedPlace).sort(comparePlaces)
     const previousExpenses = workspaces.value.find(({ trip: item }) => item.id === id)?.expenses ?? []
     return {
-      trip: toTrip(tripDto),
+      trip: withBudgetSummary(toTrip(tripDto), budgetState.budget),
       places,
       removedPlaces: [...removedPlaces.values()],
       expenses: resolveLegacyPlaceRefs(previousExpenses, [...places, ...removedPlaces.values()]),
+      ...budgetState,
     }
+  }
+
+  /** 예산 요약이 여행 응답보다 새 버전이면 예산 값과 version을 요약 기준으로 맞춘다. */
+  function withBudgetSummary(item: Trip, summary: BudgetSummaryDto | null): Trip {
+    if (!summary || summary.version < item.version) return item
+    return { ...item, budget: summary.budget, initialBudget: summary.initialBudget, version: summary.version }
   }
 
   function toTripDto(item: Trip): TripDto {
@@ -359,7 +434,8 @@ export const useTripStore = defineStore('trip', () => {
             places: [],
             removedPlaces: extra?.removedPlaces ?? [],
             expenses: extra?.expenses ?? [],
-            commonPlans: extra?.commonPlans ?? { lodging: 0, transport: 0, etc: 0 },
+            budget: null,
+            budgetError: null,
           }
         })
 
@@ -507,7 +583,8 @@ export const useTripStore = defineStore('trip', () => {
       places: [],
       removedPlaces: [],
       expenses: [],
-      commonPlans: { lodging: 0, transport: 0, etc: 0 },
+      budget: null,
+      budgetError: null,
     }
     workspaces.value = [workspace, ...workspaces.value.filter(({ trip: item }) => item.id !== created.id)]
     currentId.value = created.id
@@ -530,7 +607,8 @@ export const useTripStore = defineStore('trip', () => {
             places: [],
             removedPlaces: [],
             expenses: [],
-            commonPlans: { lodging: 0, transport: 0, etc: 0 },
+            budget: null,
+            budgetError: null,
           }
     })
     if (!workspaces.value.some(({ trip: item }) => item.id === currentId.value)) {
@@ -666,6 +744,7 @@ export const useTripStore = defineStore('trip', () => {
         if (currentId.value === tripId) upsertPlace(place)
         await applyTripVersion(tripId, budgeted.tripVersion)
       }
+      if (currentId.value === tripId) refreshBudgetQuietly()
       return place
     } catch (error) {
       await recoverFromWriteError(error, requestOwner)
@@ -688,6 +767,7 @@ export const useTripStore = defineStore('trip', () => {
         current.value.removedPlaces.push(place)
       }
       await applyTripVersion(tripId, result.tripVersion)
+      if (currentId.value === tripId) refreshBudgetQuietly()
     } catch (error) {
       await recoverFromWriteError(error, requestOwner)
       throw error
@@ -718,6 +798,88 @@ export const useTripStore = defineStore('trip', () => {
   async function toggleVisited(placeId: string, date: string) {
     const place = current.value.places.find((item) => item.id === placeId)
     if (place) await setVisited(place.id, place.visitedOn ? null : date)
+  }
+
+  function workspaceIndex(tripId: string) {
+    return workspaces.value.findIndex(({ trip: item }) => item.id === tripId)
+  }
+
+  /** 예산 요약을 반영하고, 응답이 더 새 버전이면 trip의 예산·version도 맞춘다. */
+  function applyBudgetSummary(tripId: string, summary: BudgetSummaryDto, etagVersion: number | null = null) {
+    const index = workspaceIndex(tripId)
+    if (index < 0) return
+    const workspace = workspaces.value[index]
+    const valid = validateBudgetSummary(summary)
+    const version = Math.max(valid.version, etagVersion ?? 0)
+    workspaces.value[index] = {
+      ...workspace,
+      trip: withBudgetSummary(workspace.trip, { ...valid, version }),
+      budget: valid,
+      budgetError: null,
+    }
+  }
+
+  /** 현재 여행의 예산 요약을 다시 받는다. 실패는 `budgetError`에 남기고 다시 던진다. */
+  async function refreshBudget() {
+    const tripId = currentId.value
+    const requestOwner = ownerId
+    if (!tripId) throw new Error('TRIP_NOT_SELECTED')
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    try {
+      const { summary, tripVersion } = await getBudget(tripId)
+      assertOwner(requestOwner)
+      applyBudgetSummary(tripId, summary, tripVersion)
+    } catch (error) {
+      const index = workspaceIndex(tripId)
+      if (ownerId === requestOwner && index >= 0) {
+        workspaces.value[index] = { ...workspaces.value[index], budgetError: errorCode(error) }
+      }
+      throw error
+    }
+  }
+
+  /** 장소 담기/빼기처럼 배분 행이 바뀐 뒤 예산 요약을 조용히 다시 받는다. */
+  function refreshBudgetQuietly() {
+    void refreshBudget().catch(() => undefined)
+  }
+
+  /**
+   * 전체 예산과 공통 비용 3개를 한 번에 대입한다(`PUT /budget`, If-Match = trip version).
+   * 장소별 예상 비용은 `setPlaceBudget`으로 따로 저장한다.
+   */
+  async function saveBudget(input: BudgetUpdateInput) {
+    if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const tripId = trip.value.id
+    try {
+      const { summary, tripVersion } = await updateBudgetRequest(tripId, trip.value.version, input)
+      assertOwner(requestOwner)
+      applyBudgetSummary(tripId, summary, tripVersion)
+    } catch (error) {
+      await recoverFromWriteError(error, requestOwner)
+      throw error
+    }
+  }
+
+  /** 장소 예상 비용 저장(`PUT /places/{id}/budget`). `null`은 미정 */
+  async function setPlaceBudget(placeId: string, plannedCost: number | null) {
+    if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const place = current.value.places.find((item) => item.id === placeId)
+    if (!place) throw new ApiError(404, 'RESOURCE_NOT_FOUND')
+    const tripId = trip.value.id
+    try {
+      const updated = await updateTripPlaceBudgetRequest(tripId, place.id, trip.value.version, plannedCost)
+      assertOwner(requestOwner)
+      if (currentId.value === tripId) upsertPlace(toSavedPlace(updated.place))
+      await applyTripVersion(tripId, updated.tripVersion)
+    } catch (error) {
+      await recoverFromWriteError(error, requestOwner)
+      throw error
+    }
+    if (currentId.value === tripId) await refreshBudget().catch(() => undefined)
   }
 
   /**
@@ -819,6 +981,9 @@ export const useTripStore = defineStore('trip', () => {
     removePlace,
     setVisited,
     toggleVisited,
+    refreshBudget,
+    saveBudget,
+    setPlaceBudget,
     saveExpense,
     deleteExpense,
     resetDemo,

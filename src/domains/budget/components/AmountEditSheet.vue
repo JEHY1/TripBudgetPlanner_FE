@@ -9,7 +9,7 @@ const QUICK_ADDS = [
   { label: '+10만', value: 100_000 },
 ]
 
-const props = defineProps<{ title: string; subtitle?: string; initial: number }>()
+const props = defineProps<{ title: string; subtitle?: string; initial: number; pending?: boolean }>()
 const emit = defineEmits<{ close: []; save: [amount: number] }>()
 
 const { amount, text, press, add, set } = useAmountInput(props.initial)
@@ -24,7 +24,9 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
     </div>
     <NumberKeypad class="keypad" @press="press" />
     <template #footer>
-      <button type="button" class="save" @click="emit('save', amount)">저장</button>
+      <button type="button" class="save" :disabled="pending" @click="emit('save', amount)">
+        {{ pending ? '저장 중…' : '저장' }}
+      </button>
     </template>
   </BottomSheet>
 </template>
@@ -55,6 +57,9 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
 }
 .keypad {
   margin: 10px -14px 0;
+}
+.save:disabled {
+  opacity: 0.5;
 }
 .save {
   width: 100%;
