@@ -5,6 +5,8 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import AttractionCard from './components/AttractionCard.vue'
+import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
+import { useAttractionCatalogStore } from '@/domains/place/stores/attractionCatalogStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { searchAttractions } from '@/domains/trip/api'
@@ -16,6 +18,7 @@ const router = useRouter()
 const tripStore = useTripStore()
 const { trip, regions, regionsLoading, regionsError, attractionTypes, attractionTypesError } = storeToRefs(tripStore)
 const { savedIds } = useSavedPlaces()
+const catalog = useAttractionCatalogStore()
 
 const query = ref('')
 const regionId = ref('')
@@ -27,9 +30,9 @@ let searchSequence = 0
 
 const results = computed(() => {
   const q = query.value.trim()
+  // 상세·담기에서 404(비활성, D14)를 받은 관광지는 목록을 새로 받기 전에도 빼 둔다.
   return attractions.value.filter(
-    (a) =>
-      (!q || a.name.includes(q) || (a.description ?? '').includes(q)),
+    (a) => !catalog.isUnavailable(a.id) && (!q || a.name.includes(q) || (a.description ?? '').includes(q)),
   )
 })
 
@@ -43,13 +46,18 @@ async function loadAttractions() {
   }
   searching.value = true
   searchError.value = null
+  const catalogRevision = catalog.revision
   try {
     const response = await searchAttractions({
       regionId: regionId.value,
       typeId: filterTypeId.value || undefined,
       keyword: query.value.trim() || undefined,
     })
-    if (sequence === searchSequence) attractions.value = response.map((dto) => toAttraction(dto, regions.value, attractionTypes.value))
+    if (sequence === searchSequence) {
+      attractions.value = response.map((dto) => toAttraction(dto, regions.value, attractionTypes.value))
+      // 404 표시 뒤에 시작한 검색 결과만 '다시 제공됨'의 근거로 쓴다.
+      if (catalogRevision === catalog.revision) catalog.syncWithResults(attractions.value.map((a) => a.id))
+    }
   } catch (cause) {
     if (sequence !== searchSequence) return
     searchError.value =
@@ -78,6 +86,8 @@ watch(
 )
 
 watch([regionId, query, filterTypeId], () => void loadAttractions())
+// 비활성 관광지(D14) 404를 받으면 목록을 새로 불러온다.
+watch(() => catalog.revision, () => void loadAttractions())
 
 function retryAttractionTypes() {
   void tripStore.loadAttractionTypes(true).catch(() => undefined)
@@ -160,7 +170,10 @@ async function retryRegions() {
     </p>
 
     <div class="list">
-      <span class="count">{{ results.length }}곳</span>
+      <div class="list-head">
+        <span class="count">{{ results.length }}곳</span>
+        <TourApiAttribution v-if="results.length" />
+      </div>
       <p v-if="searching" class="status">관광지를 찾고 있어요.</p>
       <p v-if="searchError" class="status error" role="alert">
         {{ searchError }}
@@ -273,6 +286,12 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
 }
 .count {
   font-size: 13px;

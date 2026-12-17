@@ -8,6 +8,7 @@ import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import TargetOptionItem from './components/TargetOptionItem.vue'
+import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import { useRecordForm } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
@@ -182,6 +183,8 @@ async function deleteExpense() {
             :selected="form.targetKey.value === t.key"
             @select="form.selectTarget(t.target)"
           />
+          <!-- 저장 장소의 관광 이미지(D15)를 보여 줄 때 출처를 함께 표시한다. -->
+          <TourApiAttribution v-if="form.targetOptions.value.some((t) => t.img)" class="attribution" />
         </div>
 
         <div class="group">
@@ -475,5 +478,8 @@ h3 {
   background: var(--color-danger-soft);
   border-radius: 12px;
   padding: 10px 12px;
+}
+.attribution {
+  padding: 4px 12px 0;
 }
 </style>

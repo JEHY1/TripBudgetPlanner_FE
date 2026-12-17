@@ -49,7 +49,8 @@ const imgFailed = ref(false)
 .thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* 관광 이미지(D15): 잘라내지 않고 비율 유지 */
+  object-fit: contain;
 }
 .text {
   flex: 1;
