@@ -134,12 +134,14 @@ function isLegacyExpense(value: Expense | LegacyExpense): value is LegacyExpense
 }
 
 function migrateExpense(tripId: string, value: Expense | LegacyExpense): Expense {
-  if (!isLegacyExpense(value)) return value
+  // 이 기기에 저장된 옛 소비에는 `placeName`이 없다. 이름은 화면에서 장소 목록으로 보완한다.
+  if (!isLegacyExpense(value)) return { ...value, placeName: value.placeName ?? null }
   const createdAt = new Date(Number.isFinite(value.createdAt) ? value.createdAt : 0).toISOString()
   return {
     id: value.id,
     tripId,
     tripPlaceId: value.attractionId ? `${LEGACY_PLACE_REF_PREFIX}${value.attractionId}` : null,
+    placeName: null,
     receiptId: null,
     category: value.category,
     amount: value.amount,
@@ -207,11 +209,14 @@ const EXPENSE_CATEGORY_CODES = ['admission', 'food', 'cafe', 'shopping', 'transp
 
 /** 계약 `Expense` 모양을 확인한다. */
 function validateExpense(dto: Expense): Expense {
+  // 백엔드 V6 이전 응답에는 `placeName`이 없을 수 있다. 없으면 null로 맞추고 이름은 장소 목록으로 보완한다.
+  if (dto && dto.placeName === undefined) dto = { ...dto, placeName: null }
   const valid =
     !!dto &&
     typeof dto.id === 'string' &&
     typeof dto.tripId === 'string' &&
     (dto.tripPlaceId === null || typeof dto.tripPlaceId === 'string') &&
+    (dto.placeName === null || typeof dto.placeName === 'string') &&
     (dto.receiptId === null || typeof dto.receiptId === 'string') &&
     EXPENSE_CATEGORY_CODES.includes(dto.category) &&
     Number.isSafeInteger(dto.amount) &&
@@ -246,9 +251,15 @@ function errorCode(error: unknown) {
   return error instanceof ApiError ? error.code : error instanceof Error ? error.message : 'UNKNOWN_ERROR'
 }
 
-/** 412(버전 충돌)와 409 `TRIP_COMPLETED`는 화면 상태가 낡은 것이므로 최신 데이터를 다시 불러온다. */
+/**
+ * 412(버전 충돌)와 409 `TRIP_COMPLETED`는 화면 상태가 낡은 것이므로 최신 데이터를 다시 불러온다.
+ * 428/400 `INVALID_IF_MATCH`도 들고 있던 version을 믿을 수 없으므로 다시 불러온 뒤 재시도하게 한다.
+ */
 function needsRefresh(error: unknown) {
-  return error instanceof ApiError && (error.status === 412 || error.code === 'TRIP_COMPLETED')
+  return (
+    error instanceof ApiError &&
+    (error.status === 412 || error.status === 428 || error.code === 'INVALID_IF_MATCH' || error.code === 'TRIP_COMPLETED')
+  )
 }
 
 /** 404는 여행이 삭제됐거나 남의 것일 수 있으므로 여행 목록을 다시 불러온다. */

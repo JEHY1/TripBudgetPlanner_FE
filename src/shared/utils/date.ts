@@ -19,12 +19,17 @@ export function todayISO(): string {
 }
 
 export function todaySeoulISO(): string {
+  return seoulISODate(new Date())
+}
+
+/** UTC 시각(Date 또는 ISO-8601 문자열)의 Asia/Seoul 날짜 "YYYY-MM-DD" */
+export function seoulISODate(instant: Date | string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Seoul',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date())
+  }).formatToParts(typeof instant === 'string' ? new Date(instant) : instant)
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
   return `${values.year}-${values.month}-${values.day}`
 }

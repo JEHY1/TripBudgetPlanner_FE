@@ -13,6 +13,7 @@ Claude Design 시안 **EnjoyTrip Mobile v2**를 Vue 3로 옮긴 모바일 웹 UI
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # 타입 체크 + 프로덕션 빌드
+npm test         # 단위 테스트 (vitest)
 ```
 
 데스크톱(≥768px)에서는 시안과 같은 360×800 휴대폰 프레임 안에, 모바일에서는 전체 화면으로 보입니다.
