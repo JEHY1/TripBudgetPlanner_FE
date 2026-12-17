@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import PlaceThumb from '@/domains/place/components/PlaceThumb.vue'
+import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { SavedPlaceView } from '@/domains/place/composables/useSavedPlaces'
 import { formatNumber, toPercentWidth } from '@/shared/utils/format'
 
@@ -29,6 +30,7 @@ function amountsOf(p: SavedPlaceView) {
 
     <div class="rail no-scrollbar">
       <div v-for="p in places" :key="p.id" class="place">
+        <!-- 관광 이미지(D15)는 덧씌우지 않는다: 방문 버튼은 이미지 밖(이름 줄)에 둔다. -->
         <div class="thumb">
           <button
             type="button"
@@ -39,22 +41,24 @@ function amountsOf(p: SavedPlaceView) {
           >
             <PlaceThumb :src="p.attraction.image" :alt="p.attraction.name" :icon-size="26" />
           </button>
-          <button
-            v-if="!completed"
-            type="button"
-            class="visit"
-            :disabled="!p.visitedOn && !canMarkVisited"
-            :aria-label="p.visitedOn ? '방문 기록 취소' : '방문 완료로 표시'"
-            :aria-pressed="!!p.visitedOn"
-            @click="emit('toggleVisit', p.id)"
-          >
-            <span class="visit-dot" :class="{ on: p.visitedOn }">
-              <AppIcon name="check" :size="14" :stroke-width="3" />
-            </span>
-          </button>
         </div>
         <div class="info">
-          <b class="name ellipsis">{{ p.attraction.name }}</b>
+          <div class="name-row">
+            <b class="name ellipsis">{{ p.attraction.name }}</b>
+            <button
+              v-if="!completed"
+              type="button"
+              class="visit"
+              :disabled="!p.visitedOn && !canMarkVisited"
+              :aria-label="p.visitedOn ? '방문 기록 취소' : '방문 완료로 표시'"
+              :aria-pressed="!!p.visitedOn"
+              @click="emit('toggleVisit', p.id)"
+            >
+              <span class="visit-dot" :class="{ on: p.visitedOn }">
+                <AppIcon name="check" :size="12" :stroke-width="3" />
+              </span>
+            </button>
+          </div>
           <span class="amounts ellipsis">{{ amountsOf(p) }}</span>
           <div class="track">
             <div class="bar" :class="{ over: p.over }" :style="{ width: toPercentWidth(p.ratio) }" />
@@ -66,6 +70,7 @@ function amountsOf(p: SavedPlaceView) {
         <AppIcon name="plus" :size="22" :stroke-width="1.8" />장소 담기
       </button>
     </div>
+    <TourApiAttribution v-if="places.length" class="attribution" />
   </section>
 </template>
 
@@ -129,28 +134,42 @@ h2 {
   position: absolute;
   inset: 0;
 }
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.name-row .name {
+  flex: 1;
+  min-width: 0;
+}
 .visit {
-  position: absolute;
-  top: 0;
-  right: 0;
+  flex: none;
   width: 44px;
   height: 44px;
+  margin: -11px -11px -11px -6px;
   display: grid;
   place-items: center;
 }
 .visit-dot {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgba(23, 32, 29, 0.32);
+  background: var(--color-track);
   color: #fff;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
   transition: background 0.15s;
 }
 .visit-dot.on {
   background: var(--color-brand);
+}
+.visit:disabled .visit-dot {
+  opacity: 0.5;
+}
+.attribution {
+  padding: 0 20px;
 }
 
 .info {

@@ -4,6 +4,7 @@ import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import PlaceThumb from './PlaceThumb.vue'
+import TourApiAttribution from './TourApiAttribution.vue'
 import { useSavedPlaces } from '../composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useToast } from '@/shared/composables/useToast'
@@ -13,6 +14,8 @@ import { getAttraction } from '@/domains/trip/api'
 import { toAttraction } from '../mappers'
 import type { Attraction } from '../types'
 import { ApiError } from '@/shared/api/client'
+import { useAttractionCatalogStore } from '../stores/attractionCatalogStore'
+import { ATTRACTION_UNAVAILABLE_MESSAGE, isAddPlaceAttractionGone, isAttractionGoneError } from '../unavailable'
 
 const COST_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: '미정', value: null },
@@ -28,12 +31,15 @@ const emit = defineEmits<{ close: []; record: [tripPlaceId: string] }>()
 const tripStore = useTripStore()
 const { places } = useSavedPlaces()
 const toast = useToast()
+const catalog = useAttractionCatalogStore()
 
 const saved = computed(() => places.value.find((p) => p.attractionId === props.attractionId))
 const attraction = ref<Attraction | null>(null)
 const loading = ref(false)
 const mutating = ref(false)
 const error = ref<string | null>(null)
+/** 비활성(D14) 관광지: 상세 조회가 404였다. 다시 시도 대신 안내만 보여 준다. */
+const unavailable = ref(false)
 
 /** 담을 때 저장할 예상 비용 (null = 미정) */
 const plannedCost = ref<number | null>(null)
@@ -44,7 +50,12 @@ let addIdempotency: { attractionId: string; plannedCost: number | null; key: str
 
 const displayedAttraction = computed(() => saved.value?.attraction ?? attraction.value)
 
+/**
+ * 담은 장소는 서버 스냅샷(name/address/imageUrl)을 그대로 보여 주고 관광지 상세를 다시 조회하지 않는다.
+ * 원본 관광지가 비활성(404)이어도 담은 장소는 그대로 남는다(D14).
+ */
 async function loadAttraction() {
+  unavailable.value = false
   if (saved.value) {
     attraction.value = saved.value.attraction
     visitedOn.value = saved.value.visitedOn ?? ''
@@ -52,9 +63,17 @@ async function loadAttraction() {
   }
   loading.value = true
   error.value = null
+  const attractionId = props.attractionId
   try {
-    attraction.value = toAttraction(await getAttraction(props.attractionId), tripStore.regions, tripStore.attractionTypes)
+    attraction.value = toAttraction(await getAttraction(attractionId), tripStore.regions, tripStore.attractionTypes)
   } catch (cause) {
+    if (isAttractionGoneError(cause)) {
+      attraction.value = null
+      unavailable.value = true
+      error.value = ATTRACTION_UNAVAILABLE_MESSAGE
+      catalog.markUnavailable(attractionId)
+      return
+    }
     error.value =
       cause instanceof ApiError && cause.status === 401
         ? '로그인이 만료됐어요. 다시 로그인해 주세요.'
@@ -65,6 +84,16 @@ async function loadAttraction() {
 }
 
 watch(() => props.attractionId, () => void loadAttraction(), { immediate: true })
+// 여행 정보가 늦게 도착해 담은 장소로 확인되면 스냅샷 표시로 바꾸고 조회 오류는 지운다.
+watch(
+  () => !!saved.value,
+  (isSaved) => {
+    if (isSaved && (unavailable.value || error.value)) {
+      unavailable.value = false
+      error.value = null
+    }
+  },
+)
 watch(
   () => saved.value?.visitedOn,
   (date) => {
@@ -110,12 +139,21 @@ async function addToTrip() {
   ) {
     addIdempotency = { attractionId: item.id, plannedCost: plannedCost.value, key: crypto.randomUUID() }
   }
+  const tripId = tripStore.trip.id
   try {
     const savedPlace = await tripStore.addPlace(item.id, addIdempotency.key, plannedCost.value)
     addIdempotency = null
     toast.show(`${savedPlace.name}을(를) 내 여행에 담았어요.`)
     emit('close')
   } catch (cause) {
+    // 404 뒤 스토어가 여행 목록을 새로 불러온다. 여행이 남아 있으면 비활성 관광지(D14)다.
+    if (!saved.value && isAddPlaceAttractionGone(cause, tripStore.trips.some((t) => t.id === tripId))) {
+      addIdempotency = null
+      catalog.markUnavailable(item.id)
+      toast.show(`${ATTRACTION_UNAVAILABLE_MESSAGE} 목록을 새로 불러왔어요.`)
+      emit('close')
+      return
+    }
     if (saved.value) {
       // 담기는 성공했고 이어진 예상 비용 저장만 실패한 경우
       addIdempotency = null
@@ -175,6 +213,11 @@ async function removeFromTrip() {
     @close="emit('close')"
   >
     <p v-if="loading" class="message">장소 정보를 불러오는 중이에요.</p>
+    <div v-else-if="!displayedAttraction && unavailable" class="unavailable" role="alert">
+      <AppIcon name="pin" :size="28" :stroke-width="1.7" />
+      <b>{{ ATTRACTION_UNAVAILABLE_MESSAGE }}</b>
+      <p>관광지 정보가 원본에서 내려가 더 이상 볼 수 없어요. 목록을 새로 불러왔어요.</p>
+    </div>
     <p v-else-if="!displayedAttraction" class="message" role="alert">
       {{ error ?? '장소 정보를 표시할 수 없어요.' }}
       <button type="button" @click="loadAttraction">다시 시도</button>
@@ -185,6 +228,7 @@ async function removeFromTrip() {
       </div>
       <p v-if="displayedAttraction.description" class="desc">{{ displayedAttraction.description }}</p>
       <p v-if="displayedAttraction.address" class="addr"><AppIcon name="pin" :size="15" :stroke-width="1.8" />{{ displayedAttraction.address }}</p>
+      <TourApiAttribution class="attribution" />
 
       <div v-if="saved" class="stats">
         <div class="stat">
@@ -264,6 +308,9 @@ async function removeFromTrip() {
       >
         내 여행에 담기
       </button>
+      <button v-if="!loading && !displayedAttraction && unavailable" type="button" class="btn secondary" @click="emit('close')">
+        닫기
+      </button>
     </template>
     <p v-if="error && displayedAttraction" class="message error" role="alert">{{ error }}</p>
   </BottomSheet>
@@ -272,9 +319,29 @@ async function removeFromTrip() {
 <style scoped>
 .photo {
   position: relative;
-  height: 140px;
+  height: 180px;
   border-radius: 16px;
   overflow: hidden;
+}
+.attribution {
+  margin-top: 8px;
+}
+.unavailable {
+  padding: 24px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--color-text-faint);
+}
+.unavailable b {
+  font-size: 16px;
+  color: var(--color-text);
+}
+.unavailable p {
+  font-size: 14px;
+  line-height: 1.5;
 }
 .desc {
   margin-top: 14px;

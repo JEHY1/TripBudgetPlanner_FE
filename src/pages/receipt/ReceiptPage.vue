@@ -6,6 +6,7 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import TargetOptionItem from '@/pages/record/components/TargetOptionItem.vue'
+import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
@@ -507,6 +508,8 @@ const closedText = computed(() => {
             :selected="targetKey === t.key"
             @select="selectTarget(t.target)"
           />
+          <!-- 저장 장소의 관광 이미지(D15)를 보여 줄 때 출처를 함께 표시한다. -->
+          <TourApiAttribution v-if="targetOptions.some((t) => t.img)" class="attribution" />
         </div>
 
         <div class="group">
@@ -723,5 +726,8 @@ h3 {
   background: var(--color-danger-soft);
   border-radius: 12px;
   padding: 10px 12px;
+}
+.attribution {
+  padding: 4px 12px 0;
 }
 </style>
