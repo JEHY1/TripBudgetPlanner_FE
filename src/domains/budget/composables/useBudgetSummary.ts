@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { formatWon } from '@/shared/utils/format'
+import { isOverBudget } from '../overBudget'
 
 /** 예산·소비 요약 (홈 히어로 카드, 리포트 공통) */
 export function useBudgetSummary() {
@@ -13,7 +14,7 @@ export function useBudgetSummary() {
   const budget = computed(() => trip.value.budget)
   const hasBudget = computed(() => budget.value != null && budget.value > 0)
   const remaining = computed(() => (budget.value ?? 0) - spent.value)
-  const isOver = computed(() => hasBudget.value && remaining.value < 0)
+  const isOver = computed(() => isOverBudget(spent.value, budget.value))
   const rate = computed(() => (hasBudget.value ? spent.value / (budget.value as number) : 0))
 
   /**

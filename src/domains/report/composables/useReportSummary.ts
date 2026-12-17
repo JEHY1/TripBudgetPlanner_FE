@@ -13,7 +13,7 @@ function isNullableInt(value: unknown) {
 }
 
 /** 계약 `ReportSummary`의 핵심 모양을 확인한다. */
-function validateSummary(dto: ReportSummaryDto): ReportSummaryDto {
+export function validateSummary(dto: ReportSummaryDto): ReportSummaryDto {
   const rowsValid = (rows: unknown) =>
     Array.isArray(rows) &&
     rows.every((row) => row && typeof row === 'object' && isNonNegativeInt(row.amount) && isNonNegativeInt(row.count))

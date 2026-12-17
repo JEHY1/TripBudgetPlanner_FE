@@ -2,6 +2,7 @@ import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import type { Attraction, SavedPlace } from '../types'
+import { isOverBudget } from '@/domains/budget/overBudget'
 
 export interface SavedPlaceView extends SavedPlace {
   attraction: Attraction
@@ -42,7 +43,7 @@ export function useSavedPlaces() {
         attraction: attractionFromSnapshot(place, current.value.trip.regionId, current.value.trip.region),
         spent,
         ratio,
-        over: plan > 0 && spent > plan,
+        over: isOverBudget(spent, place.plannedCost),
       }
     }),
   )

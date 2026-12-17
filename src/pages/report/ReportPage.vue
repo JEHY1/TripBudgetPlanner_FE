@@ -11,9 +11,11 @@ import PlaceBarChart from './components/PlaceBarChart.vue'
 import DayBarChart from './components/DayBarChart.vue'
 import { useReportCharts } from './composables/useReportCharts'
 import { useReportSummary } from '@/domains/report/composables/useReportSummary'
+import { useFinalReport } from '@/domains/report/composables/useFinalReport'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { formatWon } from '@/shared/utils/format'
+import { formatLongDay } from '@/shared/utils/date'
 
 type ReportTab = 'type' | 'place' | 'day'
 const TABS: Array<{ key: ReportTab; label: string }> = [
@@ -28,14 +30,28 @@ const tripStore = useTripStore()
 const { trip } = storeToRefs(tripStore)
 const { spent: ledgerSpent } = useBudgetSummary()
 const report = useReportSummary()
-const charts = useReportCharts(report.summary)
+const finalReport = useFinalReport()
+/**
+ * 완료한 여행은 완료 시점 최종 리포트(`kind=final`) 스냅샷을 보여주고,
+ * 최종 리포트가 없거나 아직 못 받았으면 실시간 집계로 보여준다.
+ */
+const shownSummary = computed(() => finalReport.report.value?.numericSnapshot ?? report.summary.value)
+const charts = useReportCharts(shownSummary)
+const finalNote = computed(() => {
+  if (trip.value.status !== 'COMPLETED') return null
+  const saved = finalReport.report.value
+  if (saved) return `${formatLongDay(saved.reportDate)} 결산 기준 최종 리포트예요.`
+  if (finalReport.error.value) return '최종 리포트를 불러오지 못해 지금 집계로 보여 드려요.'
+  if (finalReport.loaded.value) return '저장된 최종 리포트가 없어 지금 집계로 보여 드려요.'
+  return null
+})
 
 /* 요약 수치는 서버 집계를 우선하고, 불러오기 전에는 여행·소비 원장 값으로 보여준다. */
-const spent = computed(() => report.summary.value?.spentTotal ?? ledgerSpent.value)
+const spent = computed(() => shownSummary.value?.spentTotal ?? ledgerSpent.value)
 const initialBudget = computed(() =>
-  report.summary.value ? report.summary.value.initialBudget : trip.value.initialBudget,
+  shownSummary.value ? shownSummary.value.initialBudget : trip.value.initialBudget,
 )
-const currentBudget = computed(() => (report.summary.value ? report.summary.value.currentBudget : trip.value.budget))
+const currentBudget = computed(() => (shownSummary.value ? shownSummary.value.currentBudget : trip.value.budget))
 
 const tab = ref<ReportTab>('type')
 const pending = ref(false)
@@ -43,7 +59,7 @@ const actionError = ref<string | null>(null)
 
 /** 최초 예산 대비 차이 (`initialBudgetDiff`). 최초 예산이 null이면 비교하지 않는다. */
 const initialBudgetDiff = computed(() => {
-  if (report.summary.value) return report.summary.value.initialBudgetDiff
+  if (shownSummary.value) return shownSummary.value.initialBudgetDiff
   return initialBudget.value !== null ? spent.value - initialBudget.value : null
 })
 const diff = computed(() => {
@@ -96,11 +112,23 @@ async function setCompleted(completed: boolean) {
       <button type="button" @click="confirmOpen = true">결산하기</button>
     </section>
     <p v-else-if="trip.status === 'PLANNING'" class="planning-note">여행이 시작되면 결산할 수 있어요.</p>
+    <p v-else-if="finalNote" class="planning-note" :role="finalReport.error.value ? 'alert' : undefined">
+      {{ finalNote }}
+      <button
+        v-if="finalReport.error.value"
+        type="button"
+        class="final-retry"
+        :disabled="finalReport.loading.value"
+        @click="finalReport.load()"
+      >
+        다시 시도
+      </button>
+    </p>
 
     <SegmentedTabs v-model="tab" :tabs="TABS" />
 
     <section class="card chart">
-      <div v-if="!report.summary.value" class="chart-state" :role="report.error.value ? 'alert' : undefined">
+      <div v-if="!shownSummary" class="chart-state" :role="report.error.value ? 'alert' : undefined">
         <template v-if="report.error.value">
           <span>리포트 집계를 불러오지 못했어요.</span>
           <button type="button" :disabled="report.loading.value" @click="report.load()">다시 시도</button>
@@ -281,6 +309,12 @@ async function setCompleted(completed: boolean) {
   border-radius: 16px;
   font-size: 16px;
   font-weight: 700;
+}
+.final-retry {
+  margin-left: 6px;
+  font-weight: 700;
+  color: var(--color-brand);
+  text-decoration: underline;
 }
 .planning-note,
 .action-error {

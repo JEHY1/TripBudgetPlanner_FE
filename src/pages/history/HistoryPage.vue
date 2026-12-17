@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { useAuthStore } from '@/domains/auth/stores/authStore'
-import { pendingReceiptIds } from '@/domains/receipt/pendingReceipts'
+import { listAllReceipts, UNSETTLED_RECEIPT_STATUSES, type ReceiptDto } from '@/domains/receipt/api'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
@@ -19,10 +18,21 @@ import { formatWon } from '@/shared/utils/format'
 const router = useRouter()
 const tripStore = useTripStore()
 const { current } = storeToRefs(tripStore)
-const auth = useAuthStore()
-/** 검토를 기다리는 영수증 (목록 API가 없어 이 기기에 남긴 ID로만 안다) */
-const pendingReceipts = computed(() =>
-  auth.user && current.value.trip.id ? pendingReceiptIds(auth.user.id, current.value.trip.id) : [],
+/** 확정·취소·만료 전 영수증 (`GET /trips/{tripId}/receipts`, 끝 페이지까지). 실패하면 안내만 숨긴다. */
+const pendingReceipts = ref<ReceiptDto[]>([])
+watch(
+  () => [current.value.trip.id, current.value.trip.status] as const,
+  async ([tripId, status]) => {
+    pendingReceipts.value = []
+    if (!tripId || status === 'COMPLETED') return
+    try {
+      const items = await listAllReceipts(tripId, { status: UNSETTLED_RECEIPT_STATUSES })
+      if (current.value.trip.id === tripId) pendingReceipts.value = items
+    } catch {
+      // 목록을 못 받아도 내역 화면은 그대로 쓴다.
+    }
+  },
+  { immediate: true },
 )
 const reloading = ref(false)
 const migrating = ref(false)
@@ -124,7 +134,7 @@ const summary = computed(() => {
 
     <div v-if="pendingReceipts.length > 0" class="notice">
       <span>확인을 기다리는 영수증이 {{ pendingReceipts.length }}건 있어요.</span>
-      <button type="button" @click="router.push({ path: '/receipt', query: { id: pendingReceipts[0] } })">확인하기</button>
+      <button type="button" @click="router.push(pendingReceipts.length === 1 ? { path: '/receipt', query: { id: pendingReceipts[0].id } } : '/receipt')">확인하기</button>
     </div>
 
     <div class="search-wrap">

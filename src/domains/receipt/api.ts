@@ -159,6 +159,60 @@ export function deleteReceiptImage(tripId: string, receiptId: string): Promise<v
   return apiRequest<void>(`${receiptPath(tripId, receiptId)}/image`, { method: 'DELETE' })
 }
 
+/** 계약 `ReceiptPage` (`uploadedAt DESC, id DESC`, opaque cursor) */
+export interface ReceiptPageDto {
+  items: ReceiptDto[]
+  /** 다음 페이지 커서. 마지막이면 null */
+  nextCursor: string | null
+}
+
+export interface ReceiptListQuery {
+  /** 비우면 모든 상태(취소·만료 포함) */
+  status?: readonly ReceiptStatus[]
+  cursor?: string | null
+  /** 1..100, 기본 20 */
+  limit?: number
+}
+
+/** 사용자가 아직 이어서 처리할 수 있는(확정·취소·만료 전) 상태 */
+export const UNSETTLED_RECEIPT_STATUSES: readonly ReceiptStatus[] = ['UPLOADED', 'PROCESSING', 'REVIEW_REQUIRED', 'FAILED']
+
+/** 영수증 목록 한 페이지. `status`는 반복 파라미터로 보내고 `cursor`는 서버 값을 그대로 넘긴다. */
+export function listReceipts(tripId: string, query: ReceiptListQuery = {}): Promise<ReceiptPageDto> {
+  const params = new URLSearchParams()
+  for (const status of query.status ?? []) params.append('status', status)
+  if (query.cursor) params.set('cursor', query.cursor)
+  if (query.limit !== undefined) params.set('limit', String(Math.min(100, Math.max(1, Math.trunc(query.limit)))))
+  const search = params.toString()
+  return apiRequest<ReceiptPageDto>(`${receiptsPath(tripId)}${search ? `?${search}` : ''}`)
+}
+
+/**
+ * 영수증 전체를 `nextCursor`가 null이 될 때까지 이어 받는다.
+ * 서버가 같은 커서를 다시 주거나 페이지 수가 비정상적으로 많으면 무한 반복을 막기 위해 멈춘다.
+ */
+export async function listAllReceipts(
+  tripId: string,
+  query: Omit<ReceiptListQuery, 'cursor'> = {},
+  fetchPage: typeof listReceipts = listReceipts,
+): Promise<ReceiptDto[]> {
+  const items: ReceiptDto[] = []
+  const seen = new Set<string>()
+  let cursor: string | null = null
+  for (let page = 0; page < 1000; page++) {
+    const response = await fetchPage(tripId, { ...query, limit: query.limit ?? 100, cursor })
+    if (!response || !Array.isArray(response.items) || (response.nextCursor !== null && typeof response.nextCursor !== 'string')) {
+      throw new Error('INVALID_API_RESPONSE')
+    }
+    items.push(...response.items)
+    cursor = response.nextCursor
+    if (cursor === null) return items
+    if (seen.has(cursor)) throw new Error('INVALID_API_RESPONSE')
+    seen.add(cursor)
+  }
+  throw new Error('INVALID_API_RESPONSE')
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**

@@ -96,7 +96,7 @@ const content = computed<{ title: string; sub: string; lines: DoneLine[]; action
       : { label: '지금까지 쓴 돈', value: formatWon(spent.value) },
   )
   return {
-    title: expense ? `${expenseTargetName(expense)}에서 ${formatWon(expense.amount)} 기록했어요` : '기록했어요',
+    title: expense ? `${expenseTargetName(expense, [...places.value, ...current.value.removedPlaces])}에서 ${formatWon(expense.amount)} 기록했어요` : '기록했어요',
     sub: '여행 기록에 차곡차곡 쌓였어요.',
     lines,
     actions: [

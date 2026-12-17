@@ -51,7 +51,7 @@ export interface ReportSummaryDto {
 
 export type ReportKind = 'daily' | 'final'
 
-/** 계약 `Report` (23:00 스냅샷) */
+/** 계약 `Report`. `daily`는 23:00 스냅샷, `final`은 여행 완료 시점 스냅샷(여행당 1건) */
 export interface ReportDto {
   id: string
   kind: ReportKind
@@ -92,4 +92,14 @@ export function listReports(
   const params = new URLSearchParams({ page: String(options.page ?? 0), size: String(options.size ?? 20) })
   if (options.kind) params.set('kind', options.kind)
   return apiRequest<ReportPageDto>(`${reportsPath(tripId)}?${params.toString()}`)
+}
+
+/**
+ * 여행 완료 때 서버가 만든 최종 리포트(`GET /reports?kind=final`, 여행당 최대 1건).
+ * 아직 없으면(완료 전이거나 백엔드 반영 전에 완료한 여행) null.
+ */
+export async function getFinalReport(tripId: string): Promise<ReportDto | null> {
+  const page = await listReports(tripId, { kind: 'final', page: 0, size: 1 })
+  if (!page || !Array.isArray(page.items)) throw new Error('INVALID_REPORT_RESPONSE')
+  return page.items.find((item) => item.kind === 'final') ?? null
 }

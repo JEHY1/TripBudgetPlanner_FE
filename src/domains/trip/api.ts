@@ -96,7 +96,8 @@ async function allItems<T>(
   }
 }
 
-function versionHeaders(version: number): HeadersInit {
+export function versionHeaders(version: number): HeadersInit {
+  if (!Number.isSafeInteger(version) || version < 0) throw new Error('INVALID_TRIP_VERSION')
   return { 'If-Match': `"${version}"` }
 }
 
@@ -212,6 +213,11 @@ export async function updateTripPlaceBudget(
   return { place: data, tripVersion: version }
 }
 
+/**
+ * 장소 소프트 삭제(204). `If-Match`(trip version)는 필수다:
+ * 누락 428 `PRECONDITION_REQUIRED`, 형식 오류 400 `INVALID_IF_MATCH`, 버전 불일치 412 `VERSION_CONFLICT`.
+ * 이미 빠진 장소에 다시 보내도 204와 현재 trip `ETag`를 돌려준다.
+ */
 export async function removeTripPlace(
   tripId: string,
   placeId: string,
