@@ -207,6 +207,7 @@ async function sendRequest<T>(
   options: RequestOptions,
   retryUnauthorized: boolean,
   sentToken: string | null,
+  wasRetried = false,
 ): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers)
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
@@ -232,18 +233,21 @@ async function sendRequest<T>(
     throw new ApiError(0, 'NETWORK_ERROR')
   }
 
-  if (
-    response.status === 401 &&
-    options.authenticated !== false &&
-    retryUnauthorized &&
-    sentToken
-  ) {
-    if (accessToken && accessToken !== sentToken) {
-      return sendRequest<T>(path, options, false, accessToken)
-    }
+  if (response.status === 401 && options.authenticated !== false) {
+    if (wasRetried) {
+      // refresh 후 재요청까지 401이면 세션을 끝낸다. 그 사이 다른 요청이 새 토큰을 받았다면 그 세션은 건드리지 않는다.
+      if (!accessToken || accessToken === sentToken) {
+        setAccessToken(null)
+        onSessionExpired('expired')
+      }
+    } else if (retryUnauthorized && sentToken) {
+      if (accessToken && accessToken !== sentToken) {
+        return sendRequest<T>(path, options, false, accessToken, true)
+      }
 
-    const refreshedToken = await refreshAccessToken(true)
-    if (refreshedToken) return sendRequest<T>(path, options, false, refreshedToken)
+      const refreshedToken = await refreshAccessToken(true)
+      if (refreshedToken) return sendRequest<T>(path, options, false, refreshedToken, true)
+    }
   }
 
   if (!response.ok) throw await responseError(response)
