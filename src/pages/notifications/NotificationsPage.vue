@@ -11,13 +11,17 @@ import type { NotificationDto, NotificationType } from '@/domains/notification/a
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useToast } from '@/shared/composables/useToast'
+import { NOTIFICATION_TARGET_PATH } from '@/domains/notification/webPush'
 
-/** 타입별 아이콘·이동 화면. 일일 리포트 스냅샷 화면은 따로 두지 않고 리포트 탭(실시간 집계)으로 보낸다. */
+/**
+ * 타입별 아이콘·이동 화면. 일일 리포트 스냅샷 화면은 따로 두지 않고 리포트 탭(실시간 집계)으로 보낸다.
+ * 이동 화면은 푸시 알림 클릭(`/push-open`)과 같은 규칙(`NOTIFICATION_TARGET_PATH`)을 쓴다.
+ */
 const TYPE_META: Record<NotificationType, { icon: IconName; label: string; to: string }> = {
-  DAILY_REPORT: { icon: 'chart', label: '일일 리포트', to: '/report' },
-  BUDGET_80_PERCENT: { icon: 'wallet', label: '예산 80% 사용', to: '/budget' },
-  BUDGET_EXCEEDED: { icon: 'wallet', label: '예산 초과', to: '/budget' },
-  DAILY_TARGET_EXCEEDED: { icon: 'flag', label: '하루 권장액 초과', to: '/report' },
+  DAILY_REPORT: { icon: 'chart', label: '일일 리포트', to: NOTIFICATION_TARGET_PATH.DAILY_REPORT },
+  BUDGET_80_PERCENT: { icon: 'wallet', label: '예산 80% 사용', to: NOTIFICATION_TARGET_PATH.BUDGET_80_PERCENT },
+  BUDGET_EXCEEDED: { icon: 'wallet', label: '예산 초과', to: NOTIFICATION_TARGET_PATH.BUDGET_EXCEEDED },
+  DAILY_TARGET_EXCEEDED: { icon: 'flag', label: '하루 권장액 초과', to: NOTIFICATION_TARGET_PATH.DAILY_TARGET_EXCEEDED },
 }
 const FALLBACK_META = { icon: 'more' as IconName, label: '알림', to: '/' }
 

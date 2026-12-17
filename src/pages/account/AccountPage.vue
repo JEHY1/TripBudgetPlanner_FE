@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
@@ -7,6 +7,7 @@ import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import { ApiError } from '@/shared/api/client'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
+import { useWebPushStore, type WebPushEnableResult } from '@/domains/notification/stores/webPushStore'
 import type { NotificationPreferencesInput } from '@/domains/notification/api'
 
 const router = useRouter()
@@ -80,12 +81,13 @@ async function logout() {
   }
 }
 
-/* 알림 설정: 켜고 끌 때마다 전체 값을 PUT (timeZone은 읽기 전용이라 보내지 않음) */
+/* 알림 설정: 켜고 끌 때마다 전체 값을 PUT (webPushEnabled 포함 불리언 5개 필수, timeZone은 읽기 전용이라 보내지 않음) */
 const notificationStore = useNotificationStore()
 const { preferences } = storeToRefs(notificationStore)
 const preferencesError = ref(false)
 const preferencesSaving = ref(false)
-const PREFERENCE_ITEMS: Array<{ key: keyof NotificationPreferencesInput; label: string; sub: string }> = [
+type TypePreferenceKey = Exclude<keyof NotificationPreferencesInput, 'webPushEnabled'>
+const PREFERENCE_ITEMS: Array<{ key: TypePreferenceKey; label: string; sub: string }> = [
   { key: 'dailyReportInAppEnabled', label: '일일 소비 리포트', sub: '여행 중 매일 23시에 그날의 소비를 정리해 드려요.' },
   { key: 'budget80Enabled', label: '예산 80% 사용', sub: '전체 예산의 80%를 쓰면 알려 드려요.' },
   { key: 'budgetExceededEnabled', label: '예산 초과', sub: '전체 예산을 넘기면 알려 드려요.' },
@@ -101,9 +103,12 @@ async function loadPreferences() {
   }
 }
 
-onMounted(loadPreferences)
+onMounted(() => {
+  webPush.refreshEnvironment()
+  void loadPreferences()
+})
 
-async function togglePreference(key: keyof NotificationPreferencesInput) {
+async function togglePreference(key: TypePreferenceKey) {
   const current = preferences.value
   if (!current || preferencesSaving.value) return
   preferencesSaving.value = true
@@ -114,6 +119,7 @@ async function togglePreference(key: keyof NotificationPreferencesInput) {
       budget80Enabled: current.budget80Enabled,
       budgetExceededEnabled: current.budgetExceededEnabled,
       dailyTargetExceededEnabled: current.dailyTargetExceededEnabled,
+      webPushEnabled: current.webPushEnabled,
       [key]: !current[key],
     })
   } catch (error) {
@@ -121,6 +127,64 @@ async function togglePreference(key: keyof NotificationPreferencesInput) {
     messageIsError.value = true
   } finally {
     preferencesSaving.value = false
+  }
+}
+
+/* 웹 푸시: 이 기기 구독(webPushStore) + 사용자 설정 webPushEnabled */
+const webPush = useWebPushStore()
+const { support: webPushSupport, permission: webPushPermission, unavailable: webPushUnavailable, busy: webPushBusy } =
+  storeToRefs(webPush)
+
+/** 서버 설정이 켜져 있고 이 기기에서도 받을 수 있을 때만 켜진 것으로 보여 준다. */
+const webPushChecked = computed(
+  () =>
+    !!preferences.value?.webPushEnabled &&
+    webPushSupport.value === 'supported' &&
+    webPushPermission.value === 'granted' &&
+    !webPushUnavailable.value,
+)
+
+const WEB_PUSH_RESULT_TEXT: Record<Exclude<WebPushEnableResult, 'enabled'>, string> = {
+  denied: '알림 권한이 거부되어 웹 푸시를 켜지 못했어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요.',
+  unsupported: '이 브라우저는 웹 푸시를 지원하지 않아요. 앱 안 알림은 계속 받을 수 있어요.',
+  'ios-install-required': 'iPhone·iPad에서는 홈 화면에 추가한 앱에서만 웹 푸시를 켤 수 있어요.',
+  unavailable: '지금은 웹 푸시를 사용할 수 없어요. 앱 안 알림은 계속 받을 수 있어요.',
+  error: '웹 푸시를 켜지 못했어요. 잠시 후 다시 시도해 주세요.',
+}
+
+/**
+ * 웹 푸시 토글. 켤 때는 이 클릭 안에서 바로 권한을 요청한다(사용자 동작 필요).
+ * 실패하면 사유를 보여 주고 토글을 끈 상태로 되돌린다.
+ */
+async function toggleWebPush(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!preferences.value || preferencesSaving.value || webPushBusy.value) {
+    input.checked = webPushChecked.value
+    return
+  }
+  message.value = ''
+  preferencesSaving.value = true
+  try {
+    if (!webPushChecked.value) {
+      const result = await webPush.enable()
+      if (result === 'enabled') {
+        message.value = '웹 푸시를 켰어요.'
+        messageIsError.value = false
+      } else {
+        message.value = WEB_PUSH_RESULT_TEXT[result]
+        messageIsError.value = true
+      }
+    } else {
+      await webPush.disable()
+      message.value = '웹 푸시를 껐어요.'
+      messageIsError.value = false
+    }
+  } catch (error) {
+    message.value = errorText(error)
+    messageIsError.value = true
+  } finally {
+    preferencesSaving.value = false
+    input.checked = webPushChecked.value
   }
 }
 
@@ -194,6 +258,37 @@ function goBack() {
               @change="togglePreference(item.key)"
             />
           </label>
+          <div class="pref-push">
+            <label v-if="webPushSupport === 'supported' && !webPushUnavailable" class="pref-row">
+              <span class="pref-text">
+                <b>웹 푸시</b>
+                <small>앱을 닫아도 이 기기로 알림을 보내 드려요.</small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                :checked="webPushChecked"
+                :disabled="preferencesSaving || webPushBusy"
+                @change="toggleWebPush"
+              />
+            </label>
+            <div v-else class="pref-row">
+              <span class="pref-text">
+                <b>웹 푸시</b>
+                <small v-if="webPushSupport === 'ios-install-required'">
+                  Safari에서 공유 버튼 → ‘홈 화면에 추가’를 누른 뒤, 홈 화면의 EnjoyTrip 앱에서 켜 주세요.
+                </small>
+                <small v-else-if="webPushUnavailable">지금은 웹 푸시를 사용할 수 없어요. 앱 안 알림은 계속 받아요.</small>
+                <small v-else>이 브라우저는 웹 푸시를 지원하지 않아요. 앱 안 알림은 계속 받아요.</small>
+              </span>
+            </div>
+            <small v-if="webPushSupport === 'supported' && webPushPermission === 'denied'" class="pref-note">
+              브라우저에서 알림 권한이 차단돼 있어요. 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요.
+            </small>
+            <small class="pref-note">
+              iPhone·iPad는 iOS/iPadOS 16.4 이상에서 홈 화면에 추가한 앱으로 열었을 때만 웹 푸시를 받을 수 있어요.
+            </small>
+          </div>
           <small class="pref-note">알림 시간 기준: 한국 시간(Asia/Seoul). 끈 알림은 새로 만들어지지 않고, 이미 받은 알림은 남아요.</small>
         </template>
       </section>
@@ -241,6 +336,12 @@ function goBack() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text-faint);
+}
+.pref-push {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
 }
 .pref-row input {
   flex: none;
