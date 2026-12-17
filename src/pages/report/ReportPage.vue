@@ -32,11 +32,13 @@ const tab = ref<ReportTab>('type')
 const pending = ref(false)
 const actionError = ref<string | null>(null)
 
-const initial = computed(() => trip.value.initialBudget ?? 0)
-const hasInitial = computed(() => trip.value.initialBudget !== null)
+/** 최초 예산 대비 차이 (`initialBudgetDiff`). 최초 예산이 null이면 비교하지 않는다. */
+const initialBudgetDiff = computed(() =>
+  trip.value.initialBudget !== null ? spent.value - trip.value.initialBudget : null,
+)
 const diff = computed(() => {
-  if (!hasInitial.value) return { text: '예산 없이 다녀온 여행이에요', color: 'var(--color-text)' }
-  const d = spent.value - initial.value
+  const d = initialBudgetDiff.value
+  if (d === null) return { text: '최초 예산이 미정이라 비교할 수 없어요', color: 'var(--color-text)' }
   if (d > 0) return { text: `${formatWon(d)} 더 썼어요`, color: 'var(--color-warn)' }
   if (d < 0) return { text: `${formatWon(-d)} 아꼈어요`, color: 'var(--color-brand)' }
   return { text: '딱 맞게 썼어요', color: 'var(--color-brand)' }
@@ -71,8 +73,8 @@ async function setCompleted(completed: boolean) {
 <template>
   <div class="report">
     <ReportSummaryCard
-      :completed="trip.completed"
-      :initial-text="trip.initialBudget !== null ? formatWon(initial) : '미정'"
+      :completed="trip.status === 'COMPLETED'"
+      :initial-text="trip.initialBudget !== null ? formatWon(trip.initialBudget) : '미정'"
       :budget-text="trip.budget !== null ? formatWon(trip.budget) : '미정'"
       :spent-text="formatWon(spent)"
       :diff-text="diff.text"
@@ -117,7 +119,7 @@ async function setCompleted(completed: boolean) {
 
     <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
     <button
-      v-if="trip.completed"
+      v-if="trip.status === 'COMPLETED'"
       type="button"
       class="reopen"
       :disabled="pending"

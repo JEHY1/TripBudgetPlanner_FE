@@ -43,11 +43,11 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   const initialTarget = (): RecordTarget | null => {
     if (editingExpense) {
-      return editingExpense.attractionId
-        ? { kind: 'place', id: editingExpense.attractionId }
+      return editingExpense.tripPlaceId
+        ? { kind: 'place', id: editingExpense.tripPlaceId }
         : { kind: 'common', id: commonKeyOf(editingExpense) }
     }
-    if (options.placeId && places.value.some((p) => p.attractionId === options.placeId)) {
+    if (options.placeId && places.value.some((p) => p.id === options.placeId)) {
       return { kind: 'place', id: options.placeId }
     }
     return null
@@ -55,22 +55,21 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   const target = ref<RecordTarget | null>(initialTarget())
   const category = ref<ExpenseCategory>(editingExpense?.category ?? (target.value?.kind === 'common' ? COMMON_DEFAULT_CATEGORY[target.value.id] : 'admission'))
-  const date = ref(editingExpense?.date ?? today)
+  const date = ref(editingExpense?.spentOn ?? today)
   const memo = ref(editingExpense?.memo ?? '')
 
   const targetOptions = computed<TargetOption[]>(() => [
-    ...places.value.flatMap((p) =>
-      p.attractionId
-        ? [{
-      key: `place:${p.attractionId}`,
-      target: { kind: 'place', id: p.attractionId } as RecordTarget,
+    ...places.value.map((p) => ({
+      key: `place:${p.id}`,
+      target: { kind: 'place', id: p.id } as RecordTarget,
       name: p.attraction.name,
-      sub: p.plannedCost > 0 ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}` : `쓴 돈 ${formatWon(p.spent)}`,
+      sub:
+        p.plannedCost !== null
+          ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}`
+          : `쓴 돈 ${formatWon(p.spent)}`,
       img: p.attraction.image,
       icon: 'pin' as IconName,
-          }]
-        : [],
-    ),
+    })),
     ...COMMON_COST_ORDER.map((key) => ({
       key: `common:${key}`,
       target: { kind: 'common', id: key } as RecordTarget,
@@ -83,7 +82,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   const targetKey = computed(() => (target.value ? `${target.value.kind}:${target.value.id}` : null))
   const selectedPlace = computed(() =>
-    target.value?.kind === 'place' ? places.value.find((p) => p.attractionId === target.value?.id) : undefined,
+    target.value?.kind === 'place' ? places.value.find((p) => p.id === target.value?.id) : undefined,
   )
 
   function selectTarget(t: RecordTarget) {
@@ -97,8 +96,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     const amount = amountInput.amount.value
     const prevAmount = editingExpense?.amount ?? 0
     const place = selectedPlace.value
-    if (place && place.plannedCost > 0) {
-      const left = place.plannedCost - (place.spent - (editingExpense?.attractionId === place.attractionId ? prevAmount : 0)) - amount
+    if (place && place.plannedCost !== null && place.plannedCost > 0) {
+      const left = place.plannedCost - (place.spent - (editingExpense?.tripPlaceId === place.id ? prevAmount : 0)) - amount
       return left >= 0 ? `예상 비용에서 ${formatWon(left)} 남아요` : `예상 비용보다 ${formatWon(-left)} 많아요`
     }
     if (hasBudget.value) {
@@ -112,7 +111,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   const error = ref<string | null>(null)
 
   function validate(): boolean {
-    if (current.value.trip.completed) error.value = '완료한 여행의 소비 기록은 조회만 할 수 있어요.'
+    if (current.value.trip.status === 'COMPLETED') error.value = '완료한 여행의 소비 기록은 조회만 할 수 있어요.'
     else if (amountInput.amount.value <= 0) error.value = '금액을 입력해 주세요.'
     else if (!target.value) error.value = '어디에 썼는지 골라 주세요.'
     else if (!date.value) error.value = '날짜를 골라 주세요.'
@@ -127,8 +126,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
       id: editingExpense?.id,
       amount: amountInput.amount.value,
       category: category.value,
-      attractionId: target.value.kind === 'place' ? target.value.id : null,
-      date: date.value,
+      tripPlaceId: target.value.kind === 'place' ? target.value.id : null,
+      spentOn: date.value,
       memo: memo.value.trim(),
     })
   }

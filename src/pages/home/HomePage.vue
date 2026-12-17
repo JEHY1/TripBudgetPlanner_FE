@@ -27,7 +27,7 @@ const QUICK_ACTIONS: QuickAction[] = [
 
 const router = useRouter()
 const tripStore = useTripStore()
-const { trip } = storeToRefs(tripStore)
+const { trip, heroImageUrl } = storeToRefs(tripStore)
 const schedule = useTripSchedule()
 const budget = useBudgetSummary()
 const { places } = useSavedPlaces()
@@ -35,7 +35,7 @@ const { rows } = useExpenseRows()
 const toast = useToast()
 
 const visibleQuickActions = computed(() =>
-  trip.value.completed ? QUICK_ACTIONS.filter((action) => action.key !== 'record') : QUICK_ACTIONS,
+  trip.value.status === 'COMPLETED' ? QUICK_ACTIONS.filter((action) => action.key !== 'record') : QUICK_ACTIONS,
 )
 const recentRows = computed(() => rows.value.slice(0, RECENT_LIMIT))
 const canMarkVisited = computed(
@@ -70,7 +70,7 @@ async function toggleVisited(placeId: string) {
 <template>
   <div class="home">
     <TripHeroCard
-      :image="trip.heroImage"
+      :image="heroImageUrl"
       :day-chip="schedule.dayChip.value"
       :region="trip.region"
       :dates="schedule.datesLabel.value"
@@ -92,7 +92,7 @@ async function toggleVisited(placeId: string) {
 
     <SavedPlaceList
       :places="places"
-      :completed="trip.completed"
+      :completed="trip.status === 'COMPLETED'"
       :can-mark-visited="canMarkVisited"
       @more="router.push('/explore')"
       @detail="router.push({ query: { sheet: 'place', id: $event } })"

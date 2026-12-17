@@ -1,4 +1,4 @@
-import { apiRequest } from '@/shared/api/client'
+import { apiRequest, apiRequestWithMeta } from '@/shared/api/client'
 
 export type TripApiStatus = 'PLANNING' | 'ONGOING' | 'COMPLETED'
 
@@ -20,7 +20,6 @@ export interface TripDto {
   status: TripApiStatus
   completedAt: string | null
   version: number
-  heroImage?: string | null
 }
 
 export interface TripPlaceDto {
@@ -37,13 +36,20 @@ export interface TripPlaceDto {
 
 export interface AttractionDto {
   id: string
-  regionId: string
-  typeId?: string | null
-  type?: string | null
+  externalContentId: string
   name: string
-  description?: string | null
-  imageUrl: string | null
+  /** TourAPI 개요. 없으면 null (자리표시 문구를 넣지 않음) */
+  description: string | null
+  regionId: string
+  typeId: string | null
   address: string | null
+  imageUrl: string | null
+}
+
+/** 장소 쓰기 결과. `tripVersion`은 응답 `ETag`의 trip version(없으면 null) */
+export interface TripPlaceWriteResult<T> {
+  place: T
+  tripVersion: number | null
 }
 
 export interface AttractionTypeDto {
@@ -125,55 +131,97 @@ export async function updateTrip(trip: TripDto, input: TripUpdateInput): Promise
   return updated ?? getTrip(trip.id)
 }
 
-export async function completeTrip(trip: TripDto): Promise<TripDto> {
-  const updated = await apiRequest<TripDto | undefined>(`/trips/${encodeURIComponent(trip.id)}/complete`, {
-    method: 'POST',
+/** 여행 소프트 삭제(D1). `If-Match`는 trip version, 성공은 204 */
+export function deleteTrip(trip: Pick<TripDto, 'id' | 'version'>): Promise<void> {
+  return apiRequest(`/trips/${encodeURIComponent(trip.id)}`, {
+    method: 'DELETE',
     headers: versionHeaders(trip.version),
   })
-  return updated ?? getTrip(trip.id)
 }
 
-export async function reopenTrip(trip: TripDto): Promise<TripDto> {
-  const updated = await apiRequest<TripDto | undefined>(`/trips/${encodeURIComponent(trip.id)}/reopen`, {
+/** 완료 처리. 계약상 `If-Match`를 받지 않는다. */
+export async function completeTrip(tripId: string): Promise<TripDto> {
+  const updated = await apiRequest<TripDto | undefined>(`/trips/${encodeURIComponent(tripId)}/complete`, {
     method: 'POST',
-    headers: versionHeaders(trip.version),
   })
-  return updated ?? getTrip(trip.id)
+  return updated ?? getTrip(tripId)
 }
 
+/** 재개. 계약상 `If-Match`를 받지 않는다. */
+export async function reopenTrip(tripId: string): Promise<TripDto> {
+  const updated = await apiRequest<TripDto | undefined>(`/trips/${encodeURIComponent(tripId)}/reopen`, {
+    method: 'POST',
+  })
+  return updated ?? getTrip(tripId)
+}
+
+/** 활성 장소 목록 (`sortOrder ASC, id ASC`, 페이지네이션 없음) */
 export async function listTripPlaces(tripId: string): Promise<TripPlaceDto[]> {
-  return allItems((page) =>
-    apiRequest<TripPlaceDto[] | PageResponse<TripPlaceDto>>(
-      `/trips/${encodeURIComponent(tripId)}/places?page=${page}&size=100`,
-    ),
-  )
+  const response = await apiRequest<TripPlaceDto[]>(`/trips/${encodeURIComponent(tripId)}/places`)
+  if (!Array.isArray(response)) throw new Error('INVALID_API_RESPONSE')
+  return response
 }
 
-export function addTripPlace(
+function placePath(tripId: string, placeId: string) {
+  return `/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(placeId)}`
+}
+
+/** 장소 담기. 요청 본문은 `attractionId`만 보낸다. 이미 담긴/빠진 장소는 200으로 돌아온다. */
+export async function addTripPlace(
   tripId: string,
-  input: { attractionId: string; plannedCost: number | null; visitedOn: string | null },
-): Promise<TripPlaceDto> {
-  return apiRequest(`/trips/${encodeURIComponent(tripId)}/places`, {
-    method: 'POST',
-    body: input,
-  })
+  attractionId: string,
+  idempotencyKey: string,
+): Promise<TripPlaceWriteResult<TripPlaceDto>> {
+  const { data, version } = await apiRequestWithMeta<TripPlaceDto>(
+    `/trips/${encodeURIComponent(tripId)}/places`,
+    {
+      method: 'POST',
+      body: { attractionId },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  )
+  return { place: data, tripVersion: version }
 }
 
-export function updateTripPlace(
+export async function updateTripPlace(
   tripId: string,
   placeId: string,
+  tripVersion: number,
   input: { visitedOn: string | null },
-): Promise<TripPlaceDto> {
-  return apiRequest(`/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(placeId)}`, {
+): Promise<TripPlaceWriteResult<TripPlaceDto>> {
+  const { data, version } = await apiRequestWithMeta<TripPlaceDto>(placePath(tripId, placeId), {
     method: 'PATCH',
     body: input,
+    headers: versionHeaders(tripVersion),
   })
+  return { place: data, tripVersion: version }
 }
 
-export function removeTripPlace(tripId: string, placeId: string): Promise<void> {
-  return apiRequest(`/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(placeId)}`, {
-    method: 'DELETE',
+/** 장소 예상 비용 저장. `plannedCost: null`은 미정 */
+export async function updateTripPlaceBudget(
+  tripId: string,
+  placeId: string,
+  tripVersion: number,
+  plannedCost: number | null,
+): Promise<TripPlaceWriteResult<TripPlaceDto>> {
+  const { data, version } = await apiRequestWithMeta<TripPlaceDto>(`${placePath(tripId, placeId)}/budget`, {
+    method: 'PUT',
+    body: { plannedCost },
+    headers: versionHeaders(tripVersion),
   })
+  return { place: data, tripVersion: version }
+}
+
+export async function removeTripPlace(
+  tripId: string,
+  placeId: string,
+  tripVersion: number,
+): Promise<{ tripVersion: number | null }> {
+  const { version } = await apiRequestWithMeta<void>(placePath(tripId, placeId), {
+    method: 'DELETE',
+    headers: versionHeaders(tripVersion),
+  })
+  return { tripVersion: version }
 }
 
 export async function searchAttractions(input: {
@@ -185,14 +233,13 @@ export async function searchAttractions(input: {
   if (input.typeId) query.set('typeId', input.typeId)
   if (input.keyword) query.set('keyword', input.keyword)
   return itemsOf(
-    await apiRequest<AttractionDto[] | PageResponse<AttractionDto>>(`/attractions?${query.toString()}`, {
-      authenticated: false,
-    }),
+    await apiRequest<AttractionDto[] | PageResponse<AttractionDto>>(`/attractions?${query.toString()}`),
   )
 }
 
+/** 관광지 API는 인증 필수(D2): Bearer와 401 refresh 흐름을 그대로 쓴다. */
 export function getAttraction(attractionId: string): Promise<AttractionDto> {
-  return apiRequest(`/attractions/${encodeURIComponent(attractionId)}`, { authenticated: false })
+  return apiRequest(`/attractions/${encodeURIComponent(attractionId)}`)
 }
 
 export async function getAttractionTypes(): Promise<AttractionTypeDto[]> {

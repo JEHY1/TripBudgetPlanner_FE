@@ -69,7 +69,7 @@ function deleteExpense() {
 
 <template>
   <FullScreenLayout>
-    <template v-if="trip.completed">
+    <template v-if="trip.status === 'COMPLETED'">
       <SubPageHeader title="기록 조회" @back="leave" />
       <div class="read-only">
         <h2>{{ trip.name }}은(는) 완료된 여행이에요.</h2>

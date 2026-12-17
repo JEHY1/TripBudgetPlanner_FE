@@ -1,7 +1,6 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { ATTRACTIONS } from '../mocks'
 import type { Attraction, SavedPlace } from '../types'
 
 export interface SavedPlaceView extends SavedPlace {
@@ -12,28 +11,18 @@ export interface SavedPlaceView extends SavedPlace {
   over: boolean
 }
 
-export function findAttraction(id: string): Attraction | undefined {
-  return ATTRACTIONS.find((a) => a.id === id)
-}
-
-function attractionFromSnapshot(place: SavedPlace, region: string | null): Attraction {
-  const catalogAttraction = place.attractionId ? findAttraction(place.attractionId) : undefined
-  if (catalogAttraction) {
-    return {
-      ...catalogAttraction,
-      name: place.name,
-      address: place.address ?? '',
-      image: place.imageUrl,
-    }
-  }
+/** 담은 장소는 저장 시점 스냅샷(name/address/imageUrl)으로 표시한다. */
+function attractionFromSnapshot(place: SavedPlace, regionId: string | null, region: string | null): Attraction {
   return {
     id: place.attractionId ?? place.id,
-    region: region ?? '',
-    type: '관광지',
+    regionId,
+    region,
+    typeId: null,
+    type: null,
     name: place.name,
-    description: '',
+    description: null,
     image: place.imageUrl,
-    address: place.address ?? '',
+    address: place.address,
   }
 }
 
@@ -43,18 +32,17 @@ export function useSavedPlaces() {
 
   const places = computed<SavedPlaceView[]>(() =>
     current.value.places.map((place) => {
-      const spent = place.attractionId
-        ? current.value.expenses
-            .filter((expense) => expense.attractionId === place.attractionId)
-            .reduce((sum, expense) => sum + expense.amount, 0)
-        : 0
-      const ratio = place.plannedCost > 0 ? spent / place.plannedCost : spent > 0 ? 1 : 0
+      const spent = current.value.expenses
+        .filter((expense) => expense.tripPlaceId === place.id)
+        .reduce((sum, expense) => sum + expense.amount, 0)
+      const plan = place.plannedCost ?? 0
+      const ratio = plan > 0 ? spent / plan : spent > 0 ? 1 : 0
       return {
         ...place,
-        attraction: attractionFromSnapshot(place, current.value.trip.region),
+        attraction: attractionFromSnapshot(place, current.value.trip.regionId, current.value.trip.region),
         spent,
         ratio,
-        over: place.plannedCost > 0 && spent > place.plannedCost,
+        over: plan > 0 && spent > plan,
       }
     }),
   )

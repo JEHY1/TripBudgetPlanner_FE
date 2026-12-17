@@ -17,8 +17,29 @@ interface AccessTokenResponse {
   expiresIn: number
 }
 
+export interface ProblemFieldError {
+  field: string
+  code: string
+  message?: string
+}
+
+/** RFC 9457 Problem Details + 계약 확장 필드. 분기는 `code`로만 하고 `detail`은 화면에 쓰지 않는다. */
 interface ProblemResponse {
-  code?: string
+  code?: unknown
+  errors?: unknown
+  expenseId?: unknown
+  resourceId?: unknown
+  resourceLocation?: unknown
+}
+
+export interface ProblemExtensions {
+  /** 400 `VALIDATION_ERROR`의 필드 단위 오류 */
+  errors: ProblemFieldError[]
+  /** 409 `RECEIPT_ALREADY_CONFIRMED`의 기존 소비 ID */
+  expenseId: string | null
+  /** 409 `IDEMPOTENCY_RESULT_EXPIRED`의 결과 리소스 */
+  resourceId: string | null
+  resourceLocation: string | null
 }
 
 interface RequestOptions {
@@ -35,15 +56,47 @@ let accessToken: string | null = null
 let refreshRequest: Promise<string | null> | null = null
 let onSessionExpired: (reason: 'expired' | 'csrf') => void = () => undefined
 
+const EMPTY_EXTENSIONS: ProblemExtensions = {
+  errors: [],
+  expenseId: null,
+  resourceId: null,
+  resourceLocation: null,
+}
+
 export class ApiError extends Error {
+  readonly errors: ProblemFieldError[]
+  readonly expenseId: string | null
+  readonly resourceId: string | null
+  readonly resourceLocation: string | null
+
   constructor(
     readonly status: number,
     readonly code: string,
     readonly retryAfterSeconds: number | null = null,
+    extensions: ProblemExtensions = EMPTY_EXTENSIONS,
   ) {
     super(code)
     this.name = 'ApiError'
+    this.errors = extensions.errors
+    this.expenseId = extensions.expenseId
+    this.resourceId = extensions.resourceId
+    this.resourceLocation = extensions.resourceLocation
   }
+
+  /** `errors[]`에서 필드별 첫 오류 코드를 모은다. */
+  fieldErrors(): Record<string, string> {
+    const result: Record<string, string> = {}
+    for (const item of this.errors) {
+      if (!(item.field in result)) result[item.field] = item.code
+    }
+    return result
+  }
+}
+
+export interface ApiResponse<T> {
+  data: T
+  /** 응답 `ETag`에서 꺼낸 버전 (없거나 형식이 다르면 null) */
+  version: number | null
 }
 
 export function setAccessToken(token: string | null) {
@@ -54,11 +107,32 @@ export function configureSessionExpiredHandler(handler: (reason: 'expired' | 'cs
   onSessionExpired = handler
 }
 
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+function fieldErrorsOf(value: unknown): ProblemFieldError[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return []
+    const { field, code, message } = item as Record<string, unknown>
+    if (typeof field !== 'string' || typeof code !== 'string') return []
+    return [{ field, code, ...(typeof message === 'string' ? { message } : {}) }]
+  })
+}
+
 async function responseError(response: Response): Promise<ApiError> {
   let code = `HTTP_${response.status}`
+  let extensions = EMPTY_EXTENSIONS
   try {
     const body = (await response.json()) as ProblemResponse
     if (typeof body.code === 'string') code = body.code
+    extensions = {
+      errors: fieldErrorsOf(body.errors),
+      expenseId: optionalString(body.expenseId),
+      resourceId: optionalString(body.resourceId),
+      resourceLocation: optionalString(body.resourceLocation),
+    }
   } catch {
     // Error responses without a JSON body still retain their HTTP status.
   }
@@ -68,7 +142,16 @@ async function responseError(response: Response): Promise<ApiError> {
     response.status,
     code,
     Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+    extensions,
   )
+}
+
+/** `ETag: "12"`(약한 태그 `W/"12"` 포함)에서 버전 숫자를 꺼낸다. */
+export function versionFromETag(etag: string | null): number | null {
+  const match = etag?.trim().match(/^(?:W\/)?"(\d+)"$/)
+  if (!match) return null
+  const version = Number(match[1])
+  return Number.isSafeInteger(version) ? version : null
 }
 
 async function refreshAccessToken(notifyExpired: boolean): Promise<string | null> {
@@ -117,7 +200,7 @@ async function sendRequest<T>(
   options: RequestOptions,
   retryUnauthorized: boolean,
   sentToken: string | null,
-): Promise<T> {
+): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers)
   if (options.body !== undefined) headers.set('Content-Type', 'application/json')
   if (options.authenticated !== false && accessToken) {
@@ -151,20 +234,29 @@ async function sendRequest<T>(
   }
 
   if (!response.ok) throw await responseError(response)
-  if (response.status === 204) return undefined as T
-  return (await response.json()) as T
+  const version = versionFromETag(response.headers.get('ETag'))
+  if (response.status === 204) return { data: undefined as T, version }
+  return { data: (await response.json()) as T, version }
 }
 
-export function apiRequest<T>(
+/** 본문과 함께 응답 `ETag` 버전이 필요할 때 쓴다. */
+export function apiRequestWithMeta<T>(
   path: string,
   options: RequestOptions = {},
-): Promise<T> {
+): Promise<ApiResponse<T>> {
   return sendRequest<T>(
     path,
     options,
     options.retryUnauthorized !== false,
     options.authenticated === false ? null : accessToken,
   )
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  return (await apiRequestWithMeta<T>(path, options)).data
 }
 
 export async function restoreSession(): Promise<AuthUser | null> {

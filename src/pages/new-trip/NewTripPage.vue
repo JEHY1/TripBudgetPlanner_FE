@@ -18,8 +18,8 @@ const tripStore = useTripStore()
 
 const editing = computed(() => typeof route.params.tripId === 'string')
 const editingTrip = computed(() => tripStore.trip)
-const editableDates = computed(() => !editing.value || editingTrip.value.status === 'PLANNING')
-const totalSteps = computed(() => (editing.value ? (editableDates.value ? 2 : 1) : 3))
+// 일정은 시작 뒤에도 바꿀 수 있다(D4). 수정은 이름·지역 → 기간 2단계.
+const totalSteps = computed(() => (editing.value ? 2 : 3))
 
 const step = ref(1)
 const name = ref(editing.value ? editingTrip.value.name : '')
@@ -34,18 +34,20 @@ const { regions, regionsLoading, regionsError } = storeToRefs(tripStore)
 let lastCreateBody = ''
 let idempotencyKey = ''
 
-watch(editableDates, (editable) => {
-  if (!editable && step.value > 1) {
-    step.value = 1
-    error.value = '여행이 시작되어 날짜를 수정할 수 없어요. 변경한 이름과 지역은 다시 저장할 수 있어요.'
-  }
-})
-
 watch(
-  () => editingTrip.value.completed,
+  () => editingTrip.value.status === 'COMPLETED',
   (completed) => {
     if (editing.value && completed) void router.replace('/')
   },
+)
+
+/** 수정 후 새 기간 밖으로 나가는 기존 소비 수 (거부하지 않고 '기간 외'로 표시됨) */
+const outsideExpenseCount = computed(() =>
+  editing.value
+    ? tripStore.current.expenses.filter(
+        (expense) => expense.spentOn < startDate.value || expense.spentOn > endDate.value,
+      ).length
+    : 0,
 )
 
 const progress = computed(() => `${(step.value / totalSteps.value) * 100}%`)
@@ -78,28 +80,69 @@ function validate(): boolean {
   if (step.value === 2 && (!startDate.value || !endDate.value || endDate.value < startDate.value)) {
     error.value = '여행 기간을 다시 확인해 주세요.'
   }
-  if (
-    editing.value &&
-    step.value === 2 &&
-    tripStore.current.places.some(
-      (place) => place.visitedOn && (place.visitedOn < startDate.value || place.visitedOn > endDate.value),
-    )
-  ) {
-    error.value = '저장된 장소의 방문일이 새 여행 기간에 포함되도록 먼저 수정해 주세요.'
+  if (editing.value && step.value === 2 && !error.value) {
+    const names = placesOutsidePeriod()
+    if (names.length) {
+      error.value = `${names.join(', ')}의 방문일이 새 기간 밖이에요. 방문일을 먼저 비우거나 옮겨 주세요.`
+    }
   }
   return error.value === null
 }
 
+/** 새 기간 밖 방문일을 가진 장소 이름 */
+function placesOutsidePeriod() {
+  return tripStore.current.places
+    .filter((place) => place.visitedOn && (place.visitedOn < startDate.value || place.visitedOn > endDate.value))
+    .map((place) => place.name)
+}
+
+const FIELD_ERROR_TEXT: Record<string, string> = {
+  name: '여행 이름을 확인해 주세요.',
+  regionId: '대표 지역을 다시 골라 주세요.',
+  startDate: '가는 날을 확인해 주세요.',
+  endDate: '오는 날을 확인해 주세요.',
+  budget: '예산 금액을 확인해 주세요.',
+}
+
+/** Problem `code`로만 분기한다(`detail`은 표시하지 않음). */
 function errorText(cause: unknown) {
   if (!(cause instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
-  if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없습니다. 같은 내용으로 다시 시도해 주세요.'
-  if (cause.code === 'PRECONDITION_FAILED' || cause.status === 412) {
-    return '여행 정보가 다른 곳에서 변경됐어요. 최신 정보를 확인한 뒤 다시 저장해 주세요.'
+  switch (cause.code) {
+    case 'NETWORK_ERROR':
+      return '서버에 연결할 수 없습니다. 같은 내용으로 다시 시도해 주세요.'
+    case 'VERSION_CONFLICT':
+      return '여행 정보가 다른 곳에서 변경됐어요. 최신 정보를 확인한 뒤 다시 저장해 주세요.'
+    case 'PRECONDITION_REQUIRED':
+      return '저장 요청을 처리하지 못했어요. 새로고침한 뒤 다시 시도해 주세요.'
+    case 'TRIP_DATES_CONFLICT_WITH_VISITS': {
+      const names = placesOutsidePeriod()
+      return names.length
+        ? `${names.join(', ')}의 방문일이 새 기간 밖이에요. 방문일을 먼저 비우거나 옮겨 주세요.`
+        : '새 기간 밖에 방문일이 있는 장소가 있어요. 방문일을 먼저 비우거나 옮겨 주세요.'
+    }
+    case 'TRIP_COMPLETED':
+      return '완료한 여행은 수정할 수 없어요. 리포트에서 여행을 다시 시작해 주세요.'
+    case 'BUDGET_UPDATE_NOT_SUPPORTED':
+      return '예산은 예산 관리 화면에서 바꿔 주세요.'
+    case 'INVALID_TRIP_NAME':
+      return '여행 이름을 확인해 주세요.'
+    case 'INVALID_TRIP_DATES':
+      return '여행 기간을 다시 확인해 주세요.'
+    case 'INVALID_REGION':
+      return '대표 지역을 다시 골라 주세요.'
+    case 'INVALID_BUDGET':
+      return '예산 금액을 확인해 주세요.'
+    case 'IDEMPOTENCY_KEY_REUSED':
+      return '입력 내용이 변경됐어요. 다시 저장해 주세요.'
+    case 'IDEMPOTENCY_IN_PROGRESS':
+      return '이전 요청을 처리하고 있어요. 잠시 뒤 다시 시도해 주세요.'
+    case 'VALIDATION_ERROR': {
+      const field = Object.keys(cause.fieldErrors()).find((key) => key in FIELD_ERROR_TEXT)
+      if (field) return FIELD_ERROR_TEXT[field]
+      break
+    }
   }
-  if (cause.code === 'VISIT_DATE_OUTSIDE_TRIP') {
-    return '저장된 장소의 방문일이 여행 기간을 벗어나도록 변경할 수 없습니다.'
-  }
-  if (cause.code === 'IDEMPOTENCY_KEY_REUSED') return '입력 내용이 변경됐어요. 다시 저장해 주세요.'
+  if (cause.status === 404) return '여행을 찾을 수 없어요. 여행 목록을 새로고침했어요.'
   return '여행 정보를 확인하고 다시 시도해 주세요.'
 }
 
@@ -112,8 +155,8 @@ async function submit() {
       await tripStore.updateTrip({
         name: name.value.trim(),
         regionId: regionId.value,
-        startDate: editableDates.value ? startDate.value : editingTrip.value.startDate,
-        endDate: editableDates.value ? endDate.value : editingTrip.value.endDate,
+        startDate: startDate.value,
+        endDate: endDate.value,
       })
       await router.replace('/')
       return
@@ -209,13 +252,16 @@ function markBudgetUndecided() {
       </div>
     </div>
 
-    <div v-else-if="step === 2 && editableDates" class="body">
+    <div v-else-if="step === 2" class="body">
       <h2>언제 떠나나요?</h2>
       <div class="dates">
         <label>가는 날<input v-model="startDate" type="date" /></label>
         <label>오는 날<input v-model="endDate" type="date" :min="startDate" /></label>
       </div>
       <div class="nights">{{ nightsText }}</div>
+      <p v-if="outsideExpenseCount > 0" class="hint">
+        새 기간 밖의 소비 {{ outsideExpenseCount }}건은 지우지 않고 리포트에서 '기간 외'로 보여드려요.
+      </p>
     </div>
 
     <template v-else-if="!editing">

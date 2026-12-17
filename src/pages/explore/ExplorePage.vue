@@ -7,7 +7,9 @@ import ChipButton from '@/shared/components/form/ChipButton.vue'
 import AttractionCard from './components/AttractionCard.vue'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { searchAttractions, type AttractionDto } from '@/domains/trip/api'
+import { searchAttractions } from '@/domains/trip/api'
+import { toAttraction } from '@/domains/place/mappers'
+import { ApiError } from '@/shared/api/client'
 import type { Attraction } from '@/domains/place/types'
 
 const router = useRouter()
@@ -27,21 +29,9 @@ const results = computed(() => {
   const q = query.value.trim()
   return attractions.value.filter(
     (a) =>
-      (!q || a.name.includes(q) || a.description.includes(q)),
+      (!q || a.name.includes(q) || (a.description ?? '').includes(q)),
   )
 })
-
-function toAttraction(dto: AttractionDto): Attraction {
-  return {
-    id: dto.id,
-    region: regions.value.find((region) => region.id === dto.regionId)?.name ?? '',
-    type: dto.type ?? attractionTypes.value.find((item) => item.id === dto.typeId)?.name ?? '관광지',
-    name: dto.name,
-    description: dto.description ?? '',
-    image: dto.imageUrl,
-    address: dto.address ?? '',
-  }
-}
 
 async function loadAttractions() {
   const sequence = ++searchSequence
@@ -59,9 +49,13 @@ async function loadAttractions() {
       typeId: filterTypeId.value || undefined,
       keyword: query.value.trim() || undefined,
     })
-    if (sequence === searchSequence) attractions.value = response.map(toAttraction)
-  } catch {
-    if (sequence === searchSequence) searchError.value = '관광지 목록을 불러오지 못했어요.'
+    if (sequence === searchSequence) attractions.value = response.map((dto) => toAttraction(dto, regions.value, attractionTypes.value))
+  } catch (cause) {
+    if (sequence !== searchSequence) return
+    searchError.value =
+      cause instanceof ApiError && cause.status === 401
+        ? '로그인이 만료됐어요. 다시 로그인한 뒤 검색해 주세요.'
+        : '관광지 목록을 불러오지 못했어요.'
   } finally {
     if (sequence === searchSequence) searching.value = false
   }
@@ -177,7 +171,7 @@ async function retryRegions() {
         :key="a.id"
         :attraction="a"
         :saved="savedIds.has(a.id)"
-        :disabled="trip.completed"
+        :disabled="trip.status === 'COMPLETED'"
         @detail="openDetail(a.id)"
         @add="openDetail(a.id)"
       />
