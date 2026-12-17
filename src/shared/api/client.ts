@@ -44,10 +44,13 @@ export interface ProblemExtensions {
 
 interface RequestOptions {
   method?: string
+  /** 객체는 JSON으로 보내고, `FormData`는 multipart 그대로 보낸다(Content-Type은 브라우저가 정함). */
   body?: unknown
   authenticated?: boolean
   retryUnauthorized?: boolean
   headers?: HeadersInit
+  /** 이미지 같은 바이너리 응답은 'blob' */
+  responseType?: 'json' | 'blob'
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/$/, '')
@@ -97,6 +100,10 @@ export interface ApiResponse<T> {
   data: T
   /** 응답 `ETag`에서 꺼낸 버전 (없거나 형식이 다르면 null) */
   version: number | null
+  /** 응답 `Location` 헤더 (없으면 null) */
+  location: string | null
+  /** 응답 `Retry-After` 초 (없으면 null) */
+  retryAfterSeconds: number | null
 }
 
 export function setAccessToken(token: string | null) {
@@ -202,7 +209,8 @@ async function sendRequest<T>(
   sentToken: string | null,
 ): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers)
-  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
+  if (options.body !== undefined && !isFormData) headers.set('Content-Type', 'application/json')
   if (options.authenticated !== false && accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`)
   }
@@ -213,7 +221,12 @@ async function sendRequest<T>(
       method: options.method ?? 'GET',
       credentials: 'include',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
     })
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR')
@@ -235,8 +248,16 @@ async function sendRequest<T>(
 
   if (!response.ok) throw await responseError(response)
   const version = versionFromETag(response.headers.get('ETag'))
-  if (response.status === 204) return { data: undefined as T, version }
-  return { data: (await response.json()) as T, version }
+  const location = response.headers.get('Location')
+  const retryAfter = Number(response.headers.get('Retry-After'))
+  const meta = {
+    version,
+    location,
+    retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+  }
+  if (response.status === 204) return { data: undefined as T, ...meta }
+  if (options.responseType === 'blob') return { data: (await response.blob()) as T, ...meta }
+  return { data: (await response.json()) as T, ...meta }
 }
 
 /** 본문과 함께 응답 `ETag` 버전이 필요할 때 쓴다. */
