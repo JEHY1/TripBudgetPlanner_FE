@@ -21,6 +21,7 @@ const routes: RouteRecordRaw[] = [
   /* 전체 화면 단계형 화면 */
   { path: '/budget', name: 'budget', component: () => import('@/pages/budget/BudgetPage.vue') },
   { path: '/record', name: 'record', component: () => import('@/pages/record/RecordPage.vue') },
+  { path: '/receipt', name: 'receipt', component: () => import('@/pages/receipt/ReceiptPage.vue') },
   { path: '/trips/new', name: 'new-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
   { path: '/trips/:tripId/edit', name: 'edit-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
   { path: '/done', name: 'done', component: () => import('@/pages/done/DonePage.vue') },

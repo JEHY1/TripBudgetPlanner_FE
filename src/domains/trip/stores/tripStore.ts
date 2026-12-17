@@ -4,6 +4,16 @@ import { ApiError } from '@/shared/api/client'
 import type { SavedPlace } from '@/domains/place/types'
 import type { Expense } from '@/domains/expense/types'
 import {
+  createExpense as createExpenseRequest,
+  deleteExpense as deleteExpenseRequest,
+  getExpense,
+  listExpenses,
+  updateExpense as updateExpenseRequest,
+  type ExpenseCreateInput,
+  type ExpenseUpdateInput,
+} from '@/domains/expense/api'
+import { isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
+import {
   getBudget,
   updateBudget as updateBudgetRequest,
   type BudgetSummaryDto,
@@ -37,17 +47,41 @@ export interface TripWorkspace {
   trip: Trip
   places: SavedPlace[]
   removedPlaces: SavedPlace[]
+  /** 서버 소비 원장 (`GET /trips/{tripId}/expenses`, 소프트 삭제 제외) */
   expenses: Expense[]
+  /** 소비 목록을 불러오지 못한 이유(오류 코드). null이면 `expenses`가 서버 최신 값이다. */
+  expensesError: string | null
+  /** 소비 API 연동 전 이 기기에만 저장된 소비. 서버로 옮기면 목록에서 빠진다. */
+  pendingLocalExpenses: PendingLocalExpense[]
   /** 서버 예산 요약 (`GET /trips/{tripId}/budget`). 아직 못 불러왔으면 null */
   budget: BudgetSummaryDto | null
   /** 예산 요약을 불러오지 못한 이유(오류 코드). 여행 화면 전체를 막지 않는다. */
   budgetError: string | null
 }
 
+/**
+ * 서버로 옮길 로컬 소비 1건. 키는 처음 읽을 때 한 번 만들고 저장해 두어
+ * 몇 번을 다시 보내도 서버에는 한 건만 생긴다. `request`는 처음 보낸 본문을 고정한다.
+ */
+export interface PendingLocalExpense {
+  expense: Expense
+  idempotencyKey: string
+  request: ExpenseCreateInput | null
+  /** 마지막 이전 실패 코드 (null = 아직 시도 전 또는 일시 오류) */
+  lastError: string | null
+}
+
+interface LocalTripExtra {
+  removedPlaces: SavedPlace[]
+  pendingExpenses?: PendingLocalExpense[]
+  /** v1/v2 로컬 소비(서버 연동 전). 읽을 때 `pendingExpenses`로 바꾸고 다시 쓰지 않는다. */
+  expenses?: Array<Expense | LegacyExpense>
+}
+
 interface LocalTripData {
   currentId: string
   /** v2 이전 데이터에는 로컬 `commonPlans`가 있을 수 있으나 서버 예산으로 옮긴 뒤로는 읽지 않는다. */
-  extras: Record<string, Pick<TripWorkspace, 'expenses' | 'removedPlaces'>>
+  extras: Record<string, LocalTripExtra>
 }
 
 /** v1 로컬 데이터의 소비 모양 (`attractionId`, `date`, 숫자 `createdAt`) */
@@ -82,6 +116,8 @@ const EMPTY_WORKSPACE: TripWorkspace = {
   places: [],
   removedPlaces: [],
   expenses: [],
+  expensesError: null,
+  pendingLocalExpenses: [],
   budget: null,
   budgetError: null,
 }
@@ -118,33 +154,85 @@ function migrateExpense(tripId: string, value: Expense | LegacyExpense): Expense
 function readLocalData(userId: string): LocalTripData | null {
   try {
     const raw = localStorage.getItem(localKey(userId))
-    if (raw) return JSON.parse(raw) as LocalTripData
-    const legacyRaw = localStorage.getItem(localKey(userId, LEGACY_LOCAL_KEY_PREFIX))
-    if (!legacyRaw) return null
-    const legacy = JSON.parse(legacyRaw) as LocalTripData
-    for (const [tripId, extra] of Object.entries(legacy.extras ?? {})) {
-      extra.expenses = (extra.expenses as Array<Expense | LegacyExpense>).map((item) => migrateExpense(tripId, item))
-      extra.removedPlaces = extra.removedPlaces.map((place, index) => ({
+    const legacyRaw = raw ? null : localStorage.getItem(localKey(userId, LEGACY_LOCAL_KEY_PREFIX))
+    if (!raw && !legacyRaw) return null
+    const data = JSON.parse((raw ?? legacyRaw) as string) as LocalTripData
+    for (const [tripId, extra] of Object.entries(data.extras ?? {})) {
+      extra.removedPlaces = (extra.removedPlaces ?? []).map((place, index) => ({
         ...place,
         plannedCost: place.plannedCost ?? null,
         sortOrder: Number.isSafeInteger(place.sortOrder) ? place.sortOrder : index,
       }))
+      // 서버 연동 전 로컬 소비는 서버로 옮길 대기 목록으로 바꾼다(키는 여기서 한 번만 만든다).
+      const pending = extra.pendingExpenses ?? []
+      for (const item of extra.expenses ?? []) {
+        pending.push({
+          expense: migrateExpense(tripId, item),
+          idempotencyKey: newIdempotencyKey(),
+          request: null,
+          lastError: null,
+        })
+      }
+      extra.pendingExpenses = pending
+      delete extra.expenses
     }
-    return legacy
+    return data
   } catch {
     return null
   }
 }
 
-/** v1 소비의 `attractionId` 참조를 불러온 장소의 tripPlaceId로 바꾼다. */
-function resolveLegacyPlaceRefs(expenses: Expense[], places: SavedPlace[]): Expense[] {
-  if (!expenses.some((expense) => expense.tripPlaceId?.startsWith(LEGACY_PLACE_REF_PREFIX))) return expenses
-  return expenses.map((expense) => {
-    if (!expense.tripPlaceId?.startsWith(LEGACY_PLACE_REF_PREFIX)) return expense
-    const attractionId = expense.tripPlaceId.slice(LEGACY_PLACE_REF_PREFIX.length)
-    const place = places.find((item) => item.attractionId === attractionId)
-    return place ? { ...expense, tripPlaceId: place.id } : expense
-  })
+/**
+ * 로컬 소비를 서버 생성 본문으로 바꾼다. v1 `attractionId` 참조는 담은 장소의 tripPlaceId로 바꾸고,
+ * 지금 활성 장소에 없는 참조(빠진 장소·못 찾은 장소)는 서버가 `INVALID_TRIP_PLACE`로 거부하므로
+ * 공통 비용(`tripPlaceId: null`, category로 귀속)으로 옮긴다.
+ */
+function localExpenseRequest(expense: Expense, places: SavedPlace[]): ExpenseCreateInput {
+  let tripPlaceId = expense.tripPlaceId
+  if (tripPlaceId?.startsWith(LEGACY_PLACE_REF_PREFIX)) {
+    const attractionId = tripPlaceId.slice(LEGACY_PLACE_REF_PREFIX.length)
+    tripPlaceId = places.find((item) => item.attractionId === attractionId)?.id ?? null
+  }
+  if (tripPlaceId && !places.some((place) => place.id === tripPlaceId)) tripPlaceId = null
+  return {
+    tripPlaceId,
+    category: expense.category,
+    amount: expense.amount,
+    spentOn: expense.spentOn,
+    memo: expense.memo || null,
+  }
+}
+
+const EXPENSE_CATEGORY_CODES = ['admission', 'food', 'cafe', 'shopping', 'transport', 'lodging', 'etc']
+
+/** 계약 `Expense` 모양을 확인한다. */
+function validateExpense(dto: Expense): Expense {
+  const valid =
+    !!dto &&
+    typeof dto.id === 'string' &&
+    typeof dto.tripId === 'string' &&
+    (dto.tripPlaceId === null || typeof dto.tripPlaceId === 'string') &&
+    (dto.receiptId === null || typeof dto.receiptId === 'string') &&
+    EXPENSE_CATEGORY_CODES.includes(dto.category) &&
+    Number.isSafeInteger(dto.amount) &&
+    dto.amount >= 1 &&
+    typeof dto.spentOn === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(dto.spentOn) &&
+    typeof dto.memo === 'string' &&
+    typeof dto.createdAt === 'string' &&
+    typeof dto.updatedAt === 'string' &&
+    Number.isSafeInteger(dto.version) &&
+    dto.version >= 0
+  if (!valid) throw new Error('INVALID_EXPENSE_RESPONSE')
+  return dto
+}
+
+/** 서버 목록 순서와 같게 `spentOn DESC, createdAt DESC, id DESC`로 정렬한다. */
+function compareExpenses(a: Expense, b: Expense) {
+  if (a.spentOn !== b.spentOn) return a.spentOn < b.spentOn ? 1 : -1
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1
+  if (a.id.length !== b.id.length) return b.id.length - a.id.length
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
 }
 
 /** 장소 순서: `sortOrder ASC, id ASC` (id는 10진수 문자열) */
@@ -321,9 +409,9 @@ export const useTripStore = defineStore('trip', () => {
   function saveLocalData() {
     if (!initialized.value || !ownerId) return
     const extras = Object.fromEntries(
-      workspaces.value.map(({ trip: workspaceTrip, expenses, removedPlaces }) => [
+      workspaces.value.map(({ trip: workspaceTrip, pendingLocalExpenses, removedPlaces }) => [
         workspaceTrip.id,
-        { expenses, removedPlaces },
+        { removedPlaces, pendingExpenses: pendingLocalExpenses } satisfies LocalTripExtra,
       ]),
     )
     try {
@@ -357,8 +445,24 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
+  /** 소비 목록도 실패해도 여행 화면 전체를 막지 않는다. 실패하면 이전 목록을 유지하고 오류만 남긴다. */
+  async function fetchExpenses(id: string): Promise<Pick<TripWorkspace, 'expenses' | 'expensesError'>> {
+    const previous = workspaces.value.find(({ trip: item }) => item.id === id)?.expenses ?? []
+    try {
+      const items = (await listExpenses(id)).map(validateExpense)
+      return { expenses: items.sort(compareExpenses), expensesError: null }
+    } catch (error) {
+      return { expenses: previous, expensesError: errorCode(error) }
+    }
+  }
+
   async function loadCurrentWorkspace(id: string) {
-    const [tripDto, placeDtos, budgetState] = await Promise.all([getTrip(id), listTripPlaces(id), fetchBudget(id)])
+    const [tripDto, placeDtos, budgetState, expenseState] = await Promise.all([
+      getTrip(id),
+      listTripPlaces(id),
+      fetchBudget(id),
+      fetchExpenses(id),
+    ])
     if (tripDto.id !== id) throw new Error('TRIP_ID_MISMATCH')
     const activeDtos = placeDtos.filter((place) => place.removedAt === null)
     const previousRemoved =
@@ -371,12 +475,11 @@ export const useTripStore = defineStore('trip', () => {
       ].map((place) => [place.id, place]),
     )
     const places = activeDtos.map(toSavedPlace).sort(comparePlaces)
-    const previousExpenses = workspaces.value.find(({ trip: item }) => item.id === id)?.expenses ?? []
     return {
       trip: withBudgetSummary(toTrip(tripDto), budgetState.budget),
       places,
       removedPlaces: [...removedPlaces.values()],
-      expenses: resolveLegacyPlaceRefs(previousExpenses, [...places, ...removedPlaces.values()]),
+      ...expenseState,
       ...budgetState,
     }
   }
@@ -433,7 +536,9 @@ export const useTripStore = defineStore('trip', () => {
             trip: toTrip(dto),
             places: [],
             removedPlaces: extra?.removedPlaces ?? [],
-            expenses: extra?.expenses ?? [],
+            expenses: [],
+            expensesError: null,
+            pendingLocalExpenses: extra?.pendingExpenses ?? [],
             budget: null,
             budgetError: null,
           }
@@ -457,6 +562,7 @@ export const useTripStore = defineStore('trip', () => {
         }
         initialized.value = true
         saveLocalData()
+        if (selectedId) startLocalExpenseMigration(selectedId)
       } catch (error) {
         if (requestId === initializationSequence && ownerId === userId) {
           loadError.value = errorCode(error)
@@ -545,6 +651,7 @@ export const useTripStore = defineStore('trip', () => {
         ...workspaces.value.filter(({ trip: item }) => item.id !== id),
       ]
       currentId.value = id
+      startLocalExpenseMigration(id)
     } catch (error) {
       if (requestId === selectionRequestId) {
         loadError.value = errorCode(error)
@@ -568,6 +675,7 @@ export const useTripStore = defineStore('trip', () => {
       if (requestId !== selectionRequestId || currentId.value !== id) return
       const index = workspaces.value.findIndex(({ trip: item }) => item.id === id)
       if (index >= 0) workspaces.value[index] = { ...workspaces.value[index], ...data }
+      startLocalExpenseMigration(id)
     } finally {
       if (requestId === selectionRequestId) selectionLoading.value = false
     }
@@ -583,6 +691,8 @@ export const useTripStore = defineStore('trip', () => {
       places: [],
       removedPlaces: [],
       expenses: [],
+      expensesError: null,
+      pendingLocalExpenses: [],
       budget: null,
       budgetError: null,
     }
@@ -607,6 +717,8 @@ export const useTripStore = defineStore('trip', () => {
             places: [],
             removedPlaces: [],
             expenses: [],
+            expensesError: null,
+            pendingLocalExpenses: [],
             budget: null,
             budgetError: null,
           }
@@ -882,51 +994,243 @@ export const useTripStore = defineStore('trip', () => {
     if (currentId.value === tripId) await refreshBudget().catch(() => undefined)
   }
 
-  /**
-   * 소비 저장 (소비 API 연동 전까지 로컬 상태).
-   * 모양은 계약 `Expense`와 같게 유지한다.
-   */
-  function saveExpense(
-    input: Pick<Expense, 'amount' | 'category' | 'tripPlaceId' | 'spentOn' | 'memo'> & { id?: string },
-  ) {
-    if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
-    const list = current.value.expenses
-    const now = new Date().toISOString()
-    if (input.id) {
-      const target = list.find((expense) => expense.id === input.id)
-      if (target) {
-        Object.assign(target, {
-          amount: input.amount,
-          category: input.category,
-          tripPlaceId: input.tripPlaceId,
-          spentOn: input.spentOn,
-          memo: input.memo,
-          updatedAt: now,
-          version: target.version + 1,
-        })
-      }
-      return input.id
-    }
-    const id = `e-${Date.now()}`
-    list.push({
-      id,
-      tripId: trip.value.id,
-      tripPlaceId: input.tripPlaceId,
-      receiptId: null,
-      category: input.category,
-      amount: input.amount,
-      spentOn: input.spentOn,
-      memo: input.memo,
-      createdAt: now,
-      updatedAt: now,
-      version: 0,
-    })
-    return id
+  /* ---------------- 소비 (서버 원장) ---------------- */
+
+  function setExpenses(tripId: string, update: (expenses: Expense[]) => Expense[]) {
+    const index = workspaceIndex(tripId)
+    if (index < 0) return
+    const workspace = workspaces.value[index]
+    workspaces.value[index] = { ...workspace, expenses: update(workspace.expenses).sort(compareExpenses) }
   }
 
-  function deleteExpense(id: string) {
+  function upsertExpense(tripId: string, expense: Expense) {
+    setExpenses(tripId, (list) => [...list.filter((item) => item.id !== expense.id), expense])
+  }
+
+  /** 현재 여행의 소비 목록을 다시 받는다. */
+  async function refreshExpenses() {
+    const tripId = currentId.value
+    const requestOwner = ownerId
+    if (!tripId) throw new Error('TRIP_NOT_SELECTED')
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const state = await fetchExpenses(tripId)
+    assertOwner(requestOwner)
+    const index = workspaceIndex(tripId)
+    if (index >= 0) workspaces.value[index] = { ...workspaces.value[index], ...state }
+    if (state.expensesError) throw new Error(state.expensesError)
+    startLocalExpenseMigration(tripId)
+  }
+
+  /**
+   * 소비 쓰기 실패 뒤 상태를 맞춘다.
+   * - 412: 그 소비만 다시 받는다(소비 version은 trip version과 별개).
+   * - 404: 소비가 이미 지워졌을 수 있어 목록을 다시 받고, 여행 자체가 없으면 여행 목록을 다시 받는다.
+   * - 409 `TRIP_COMPLETED` / 400 `INVALID_TRIP_PLACE`: 여행·장소를 다시 받는다.
+   */
+  async function recoverFromExpenseError(error: unknown, requestOwner: string, tripId: string, expenseId?: string) {
+    if (ownerId !== requestOwner || !(error instanceof ApiError)) return
+    reportMissingPrecondition(error)
+    try {
+      if (error.status === 412 && expenseId) {
+        upsertExpense(tripId, validateExpense(await getExpense(tripId, expenseId)))
+      } else if (error.status === 404) {
+        const state = await fetchExpenses(tripId)
+        if (state.expensesError === 'RESOURCE_NOT_FOUND') await refreshTripList()
+        else {
+          const index = workspaceIndex(tripId)
+          if (index >= 0) workspaces.value[index] = { ...workspaces.value[index], ...state }
+        }
+      } else if (error.code === 'TRIP_COMPLETED' || error.code === 'INVALID_TRIP_PLACE') {
+        if (currentId.value === tripId) await refreshCurrent()
+      } else if (error.code === 'IDEMPOTENCY_KEY_REUSED') {
+        if (currentId.value === tripId) await refreshExpenses()
+      }
+    } catch {
+      // 새로고침 실패는 원래 오류 안내로 충분하다.
+    }
+  }
+
+  /** 409 `IDEMPOTENCY_RESULT_EXPIRED`: 이미 만들어진 소비를 GET해 결과로 쓴다(POST 재실행 금지). */
+  async function expenseFromExpiredResult(tripId: string, error: ApiError): Promise<Expense> {
+    const id = error.resourceId ?? error.resourceLocation?.split('/').filter(Boolean).pop() ?? null
+    if (!id) throw error
+    return validateExpense(await getExpense(tripId, id))
+  }
+
+  /**
+   * 소비 생성. `idempotencyKey`는 사용자 제출 1건마다 호출자가 만들고, 같은 본문 재시도에만 다시 쓴다.
+   * 결과가 불확실한 오류는 같은 키로 자동 재시도한 뒤에도 실패하면 그대로 던진다.
+   */
+  async function createExpense(input: ExpenseCreateInput, idempotencyKey: string): Promise<Expense> {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
-    current.value.expenses = current.value.expenses.filter((expense) => expense.id !== id)
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const tripId = trip.value.id
+    let created: Expense
+    try {
+      created = validateExpense(await createExpenseRequest(tripId, input, idempotencyKey))
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'IDEMPOTENCY_RESULT_EXPIRED') {
+        created = await expenseFromExpiredResult(tripId, error)
+      } else {
+        if (error instanceof ApiError && (error.code === 'IDEMPOTENCY_KEY_REQUIRED' || error.code === 'IDEMPOTENCY_KEY_INVALID')) {
+          console.error('Expense create was sent without a valid Idempotency-Key', error)
+        }
+        await recoverFromExpenseError(error, requestOwner, tripId)
+        throw error
+      }
+    }
+    assertOwner(requestOwner)
+    upsertExpense(tripId, created)
+    return created
+  }
+
+  /** 소비 수정. 바뀐 필드만 보내고 `If-Match`는 소비 version을 쓴다. */
+  async function updateExpense(expenseId: string, input: ExpenseUpdateInput): Promise<Expense> {
+    if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const tripId = trip.value.id
+    const target = current.value.expenses.find((expense) => expense.id === expenseId)
+    if (!target) throw new ApiError(404, 'RESOURCE_NOT_FOUND')
+    if (Object.keys(input).length === 0) return target
+    try {
+      const updated = validateExpense(await updateExpenseRequest(tripId, expenseId, target.version, input))
+      assertOwner(requestOwner)
+      upsertExpense(tripId, updated)
+      return updated
+    } catch (error) {
+      await recoverFromExpenseError(error, requestOwner, tripId, expenseId)
+      throw error
+    }
+  }
+
+  /** 다른 API(영수증 확정 등)가 만든 소비를 원장에 반영한다. */
+  function applyExpense(expense: Expense) {
+    const valid = validateExpense(expense)
+    upsertExpense(valid.tripId, valid)
+  }
+
+  /** 소비 한 건을 서버에서 다시 받아 반영한다(예: `RECEIPT_ALREADY_CONFIRMED`의 기존 소비). */
+  async function loadExpense(tripId: string, expenseId: string): Promise<Expense> {
+    const requestOwner = ownerId
+    const expense = validateExpense(await getExpense(tripId, expenseId))
+    if (ownerId === requestOwner) upsertExpense(tripId, expense)
+    return expense
+  }
+
+  /** 소비 소프트 삭제. 이미 지워진 소비(404)는 삭제 성공과 같게 본다. */
+  async function deleteExpense(expenseId: string) {
+    if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    const tripId = trip.value.id
+    const target = current.value.expenses.find((expense) => expense.id === expenseId)
+    if (!target) return
+    try {
+      await deleteExpenseRequest(tripId, expenseId, target.version)
+      assertOwner(requestOwner)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && ownerId === requestOwner) {
+        await recoverFromExpenseError(error, requestOwner, tripId, expenseId)
+        if (!workspaces.value[workspaceIndex(tripId)]?.expenses.some((item) => item.id === expenseId)) return
+      } else {
+        await recoverFromExpenseError(error, requestOwner, tripId, expenseId)
+      }
+      throw error
+    }
+    setExpenses(tripId, (list) => list.filter((item) => item.id !== expenseId))
+  }
+
+  /* ---------------- 로컬 소비 → 서버 이전 ---------------- */
+
+  const migratingTrips = new Set<string>()
+
+  function startLocalExpenseMigration(tripId: string) {
+    void migrateLocalExpenses(tripId).catch(() => undefined)
+  }
+
+  /**
+   * 소비 API 연동 전에 이 기기에만 저장된 소비를 서버로 한 건씩 옮긴다.
+   * - 각 건은 저장해 둔 Idempotency-Key와 처음 고정한 본문으로만 보내 중복 생성되지 않는다.
+   * - 성공(또는 `IDEMPOTENCY_RESULT_EXPIRED`)이면 대기 목록에서 빼고 서버 목록에 넣는다.
+   * - 확정 오류(400·409 등)는 `lastError`를 남기고 다음 건으로, 결과가 불확실한 오류는 다음 기회로 미룬다.
+   * 소비 목록을 서버에서 정상으로 받은 여행에서만 실행한다.
+   */
+  async function migrateLocalExpenses(tripId: string, retryFailed = false) {
+    const requestOwner = ownerId
+    if (!requestOwner || migratingTrips.has(tripId)) return
+    const workspaceAt = () => workspaces.value[workspaceIndex(tripId)]
+    const initial = workspaceAt()
+    if (!initial || initial.expensesError || initial.pendingLocalExpenses.length === 0) return
+    migratingTrips.add(tripId)
+    try {
+      for (const item of [...initial.pendingLocalExpenses]) {
+        const workspace = workspaceAt()
+        if (ownerId !== requestOwner || !workspace) return
+        if (item.lastError && !retryFailed) continue
+        let pending: PendingLocalExpense = { ...item, request: item.request ?? localExpenseRequest(item.expense, workspace.places) }
+        if (item.lastError) {
+          // 확정 오류로 서버에 만들어지지 않은 건: 장소 목록이 바뀌었으면 본문을 다시 만들고 새 키를 쓴다.
+          const rebuilt = localExpenseRequest(item.expense, workspace.places)
+          if (JSON.stringify(rebuilt) !== JSON.stringify(pending.request)) {
+            pending = { ...pending, request: rebuilt, idempotencyKey: newIdempotencyKey() }
+          }
+        }
+        const request = pending.request as ExpenseCreateInput
+        replacePending(tripId, pending, item.idempotencyKey)
+        saveLocalData() // 키·본문을 먼저 남긴 뒤 보낸다.
+        try {
+          let created: Expense
+          try {
+            created = validateExpense(await createExpenseRequest(tripId, request, pending.idempotencyKey))
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.code !== 'IDEMPOTENCY_RESULT_EXPIRED') throw error
+            created = await expenseFromExpiredResult(tripId, error)
+          }
+          if (ownerId !== requestOwner) return
+          upsertExpense(tripId, created)
+          removePending(tripId, pending.idempotencyKey)
+        } catch (error) {
+          if (ownerId !== requestOwner) return
+          if (isUncertainResult(error) || !(error instanceof ApiError) || error.status === 401 || error.status === 404) {
+            // 결과 불확실/서버 미준비: 같은 키로 다음에 다시 보낸다.
+            return
+          }
+          replacePending(tripId, { ...pending, lastError: error.code })
+        }
+      }
+    } finally {
+      migratingTrips.delete(tripId)
+      saveLocalData()
+    }
+  }
+
+  function replacePending(tripId: string, next: PendingLocalExpense, previousKey = next.idempotencyKey) {
+    const index = workspaceIndex(tripId)
+    if (index < 0) return
+    const workspace = workspaces.value[index]
+    workspaces.value[index] = {
+      ...workspace,
+      pendingLocalExpenses: workspace.pendingLocalExpenses.map((item) =>
+        item.idempotencyKey === previousKey ? next : item,
+      ),
+    }
+  }
+
+  function removePending(tripId: string, key: string) {
+    const index = workspaceIndex(tripId)
+    if (index < 0) return
+    const workspace = workspaces.value[index]
+    workspaces.value[index] = {
+      ...workspace,
+      pendingLocalExpenses: workspace.pendingLocalExpenses.filter((item) => item.idempotencyKey !== key),
+    }
+  }
+
+  /** 화면의 "다시 시도": 확정 오류로 멈춘 건도 같은 키·같은 본문으로 다시 보낸다. */
+  async function retryLocalExpenseMigration() {
+    if (currentId.value) await migrateLocalExpenses(currentId.value, true)
   }
 
   function resetDemo() {
@@ -984,8 +1288,13 @@ export const useTripStore = defineStore('trip', () => {
     refreshBudget,
     saveBudget,
     setPlaceBudget,
-    saveExpense,
+    refreshExpenses,
+    createExpense,
+    updateExpense,
     deleteExpense,
+    retryLocalExpenseMigration,
+    applyExpense,
+    loadExpense,
     resetDemo,
   }
 })
