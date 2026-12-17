@@ -1,35 +1,47 @@
-import { computed } from 'vue'
+import { computed, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
-import { commonKeyOf } from '@/domains/expense/composables/useExpenseRows'
-import { CATEGORY_ORDER, COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import { COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import type { CommonCostKey } from '@/domains/expense/types'
+import type { ReportSummaryDto } from '@/domains/report/api'
 import { formatLongDay, formatMonthDay } from '@/shared/utils/date'
 import { formatWon, toPercentWidth } from '@/shared/utils/format'
 
-/** 리포트 화면 차트용 데이터 (유형별 · 장소별 · 일자별) */
-export function useReportCharts() {
+interface PlaceItem {
+  key: string
+  name: string
+  /** 계획 금액 (null = 미정) */
+  plan: number | null
+  spent: number
+}
+
+/**
+ * 리포트 화면 차트용 데이터 (유형별 · 장소별 · 일자별).
+ * 금액은 서버 실시간 집계(`ReportSummary`)를 쓰고, 계획 금액은 예산 요약/담은 장소에서 가져온다.
+ */
+export function useReportCharts(summary: Ref<ReportSummaryDto | null>) {
   const { current } = storeToRefs(useTripStore())
-  const { tripDates } = useTripSchedule()
   const { places } = useSavedPlaces()
 
-  const expenses = computed(() => current.value.expenses)
-  const total = computed(() => expenses.value.reduce((s, e) => s + e.amount, 0))
+  const total = computed(() => summary.value?.spentTotal ?? 0)
 
   /* ---------- 유형별 ---------- */
   const categoryRows = computed(() =>
-    CATEGORY_ORDER.map((key) => {
-      const amount = expenses.value.filter((e) => e.category === key).reduce((s, e) => s + e.amount, 0)
-      return { key, name: EXPENSE_CATEGORIES[key].label, color: EXPENSE_CATEGORIES[key].color, amount }
-    })
-      .filter((r) => r.amount > 0)
+    [...(summary.value?.byCategory ?? [])]
+      .filter((row) => row.amount > 0 && row.category in EXPENSE_CATEGORIES)
       .sort((a, b) => b.amount - a.amount)
-      .map((r) => ({
-        ...r,
-        amountText: formatWon(r.amount),
-        pct: total.value ? `${Math.round((r.amount / total.value) * 100)}%` : '0%',
-      })),
+      .map((row) => {
+        const meta = EXPENSE_CATEGORIES[row.category]
+        return {
+          key: row.category,
+          name: meta.label,
+          color: meta.color,
+          amount: row.amount,
+          amountText: formatWon(row.amount),
+          pct: total.value ? `${Math.round((row.amount / total.value) * 100)}%` : '0%',
+        }
+      }),
   )
 
   const topCategory = computed(() => categoryRows.value[0]?.name ?? '-')
@@ -47,24 +59,38 @@ export function useReportCharts() {
   })
 
   /* ---------- 장소별 (장소 + 공통 비용) ---------- */
-  const placeRows = computed(() => {
-    const placeItems = places.value.map((p) => ({ key: p.id, name: p.name, plan: p.plannedCost, spent: p.spent }))
-    const removedItems = current.value.removedPlaces.flatMap((place) => {
-      const spent = expenses.value
-        .filter((expense) => expense.tripPlaceId === place.id)
-        .reduce((sum, expense) => sum + expense.amount, 0)
-      return spent > 0
-        ? [{ key: place.id, name: place.name, plan: place.plannedCost, spent }]
-        : []
-    })
-    const commonItems = COMMON_COST_ORDER.map((key) => ({
-      key,
-      name: COMMON_COSTS[key].name,
-      plan: current.value.budget?.commonCosts.find((row) => row.costType === key)?.plannedCost ?? null,
-      spent: expenses.value.filter((e) => !e.tripPlaceId && commonKeyOf(e) === key).reduce((s, e) => s + e.amount, 0),
-    })).filter((c) => (c.plan ?? 0) > 0 || c.spent > 0)
+  function commonPlan(key: CommonCostKey): number | null {
+    return current.value.budget?.commonCosts.find((row) => row.costType === key)?.plannedCost ?? null
+  }
 
-    const items = [...placeItems, ...removedItems, ...commonItems]
+  const placeRows = computed(() => {
+    const planByPlace = new Map(places.value.map((p) => [p.id, p.plannedCost]))
+    // 서버 집계: 소비가 있는 장소(빠진 장소 포함, 스냅샷 이름) + 공통 비용. 금액 내림차순.
+    const spentItems: PlaceItem[] = (summary.value?.byPlace ?? []).map((row) =>
+      row.tripPlaceId !== null
+        ? { key: `place:${row.tripPlaceId}`, name: row.name, plan: planByPlace.get(row.tripPlaceId) ?? null, spent: row.amount }
+        : {
+            key: `common:${row.commonCostType}`,
+            name: row.commonCostType ? COMMON_COSTS[row.commonCostType].name : row.name,
+            plan: row.commonCostType ? commonPlan(row.commonCostType) : null,
+            spent: row.amount,
+          },
+    )
+    const seen = new Set(spentItems.map((item) => item.key))
+    // 아직 쓰지 않은 담은 장소와 계획만 있는 공통 비용도 계획 대비로 보여준다.
+    const planOnlyItems: PlaceItem[] = [
+      ...places.value
+        .filter((p) => !seen.has(`place:${p.id}`))
+        .map((p) => ({ key: `place:${p.id}`, name: p.name, plan: p.plannedCost, spent: 0 })),
+      ...COMMON_COST_ORDER.filter((key) => !seen.has(`common:${key}`) && (commonPlan(key) ?? 0) > 0).map((key) => ({
+        key: `common:${key}`,
+        name: COMMON_COSTS[key].name,
+        plan: commonPlan(key),
+        spent: 0,
+      })),
+    ]
+
+    const items = [...spentItems, ...planOnlyItems]
     const scale = Math.max(1, ...items.map((i) => Math.max(i.plan ?? 0, i.spent)))
 
     return items.map((i) => {
@@ -88,17 +114,19 @@ export function useReportCharts() {
 
   /* ---------- 일자별 ---------- */
   const dayCols = computed(() => {
-    const dates = [...tripDates.value]
-    const outside = expenses.value.filter((e) => !dates.includes(e.spentOn))
-    const cols = dates.map((date, i) => {
-      const amount = expenses.value.filter((e) => e.spentOn === date).reduce((s, e) => s + e.amount, 0)
-      return { key: date, label: `${i + 1}일차`, full: `${i + 1}일차 · ${formatLongDay(date)}`, amount }
+    const rows = summary.value?.byDay ?? []
+    let dayNumber = 0
+    const cols = rows.flatMap((row) => {
+      if (row.outsideTrip || row.date === null) {
+        return row.amount > 0
+          ? [{ key: 'outside', label: '기간 외', full: '여행 기간 외', amount: row.amount }]
+          : []
+      }
+      dayNumber += 1
+      return [{ key: row.date, label: `${dayNumber}일차`, full: `${dayNumber}일차 · ${formatLongDay(row.date)}`, amount: row.amount }]
     })
-    if (outside.length) {
-      cols.push({ key: 'outside', label: '기간 외', full: '여행 기간 외', amount: outside.reduce((s, e) => s + e.amount, 0) })
-    }
     const max = Math.max(1, ...cols.map((c) => c.amount))
-    const maxAmount = Math.max(...cols.map((c) => c.amount))
+    const maxAmount = Math.max(0, ...cols.map((c) => c.amount))
     return cols.map((c) => ({
       ...c,
       amountText: formatWon(c.amount),
