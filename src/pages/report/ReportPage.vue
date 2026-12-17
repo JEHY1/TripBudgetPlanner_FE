@@ -29,10 +29,13 @@ const { spent } = useBudgetSummary()
 const charts = useReportCharts()
 
 const tab = ref<ReportTab>('type')
+const pending = ref(false)
+const actionError = ref<string | null>(null)
 
 const initial = computed(() => trip.value.initialBudget ?? 0)
+const hasInitial = computed(() => trip.value.initialBudget !== null)
 const diff = computed(() => {
-  if (!initial.value) return { text: '예산 없이 다녀온 여행이에요', color: 'var(--color-text)' }
+  if (!hasInitial.value) return { text: '예산 없이 다녀온 여행이에요', color: 'var(--color-text)' }
   const d = spent.value - initial.value
   if (d > 0) return { text: `${formatWon(d)} 더 썼어요`, color: 'var(--color-warn)' }
   if (d < 0) return { text: `${formatWon(-d)} 아꼈어요`, color: 'var(--color-brand)' }
@@ -45,10 +48,23 @@ function closeConfirm() {
   confirmOpen.value = false
   if (route.query.complete) router.replace({ query: {} })
 }
-function complete() {
-  tripStore.completeTrip()
-  confirmOpen.value = false
-  router.replace({ path: '/done', query: { type: 'complete' } })
+async function setCompleted(completed: boolean) {
+  if (pending.value) return
+  pending.value = true
+  actionError.value = null
+  try {
+    await tripStore.setTripCompleted(completed)
+    if (completed) {
+      confirmOpen.value = false
+      await router.replace({ path: '/done', query: { type: 'complete' } })
+    }
+  } catch {
+    actionError.value = completed
+      ? '여행을 완료하지 못했어요. 최신 상태를 확인하고 다시 시도해 주세요.'
+      : '여행을 다시 시작하지 못했어요. 최신 상태를 확인하고 다시 시도해 주세요.'
+  } finally {
+    pending.value = false
+  }
 }
 </script>
 
@@ -56,17 +72,18 @@ function complete() {
   <div class="report">
     <ReportSummaryCard
       :completed="trip.completed"
-      :initial-text="initial ? formatWon(initial) : '미정'"
-      :budget-text="trip.budget ? formatWon(trip.budget) : '미정'"
+      :initial-text="trip.initialBudget !== null ? formatWon(initial) : '미정'"
+      :budget-text="trip.budget !== null ? formatWon(trip.budget) : '미정'"
       :spent-text="formatWon(spent)"
       :diff-text="diff.text"
       :diff-color="diff.color"
     />
 
-    <section v-if="!trip.completed" class="checkpoint">
+    <section v-if="trip.status === 'ONGOING'" class="checkpoint">
       <p>지금은 중간 점검이에요.<br />여행을 마치면 결산이 확정돼요.</p>
       <button type="button" @click="confirmOpen = true">결산하기</button>
     </section>
+    <p v-else-if="trip.status === 'PLANNING'" class="planning-note">여행이 시작되면 결산할 수 있어요.</p>
 
     <SegmentedTabs v-model="tab" :tabs="TABS" />
 
@@ -89,7 +106,8 @@ function complete() {
           :key="v.id"
           type="button"
           class="visit-chip"
-          @click="router.push({ query: { sheet: 'place', id: v.id } })"
+          :disabled="!v.attractionId"
+          @click="v.attractionId && router.push({ query: { sheet: 'place', id: v.attractionId } })"
         >
           <AppIcon name="check" :size="14" :stroke-width="2.6" color="#13786c" />{{ v.name }}<small>{{ v.date }}</small>
         </button>
@@ -97,7 +115,16 @@ function complete() {
       <p v-if="charts.visited.value.length === 0" class="empty">방문 완료로 표시한 장소가 여기에 모여요.</p>
     </section>
 
-    <button v-if="trip.completed" type="button" class="reopen" @click="tripStore.reopenTrip()">여행 다시 시작하기</button>
+    <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
+    <button
+      v-if="trip.completed"
+      type="button"
+      class="reopen"
+      :disabled="pending"
+      @click="setCompleted(false)"
+    >
+      여행 다시 시작하기
+    </button>
 
     <BottomSheet v-if="confirmOpen" title="여행을 결산할까요?" subtitle="결산 후에는 예산을 볼 수만 있어요." @close="closeConfirm">
       <ul class="confirm-lines">
@@ -105,8 +132,8 @@ function complete() {
         <li><span>최초 계획과 비교</span><b :style="{ color: diff.color }">{{ diff.text }}</b></li>
       </ul>
       <template #footer>
-        <button type="button" class="btn primary" @click="complete">결산 확정하기</button>
-        <button type="button" class="btn secondary" @click="closeConfirm">아직 여행 중이에요</button>
+        <button type="button" class="btn primary" :disabled="pending" @click="setCompleted(true)">결산 확정하기</button>
+        <button type="button" class="btn secondary" :disabled="pending" @click="closeConfirm">아직 여행 중이에요</button>
       </template>
     </BottomSheet>
   </div>
@@ -220,6 +247,17 @@ function complete() {
   border-radius: 16px;
   font-size: 16px;
   font-weight: 700;
+}
+.planning-note,
+.action-error {
+  padding: 12px 16px;
+  border-radius: var(--radius-item);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.action-error {
+  color: var(--color-danger);
 }
 .btn.primary {
   background: var(--color-brand);

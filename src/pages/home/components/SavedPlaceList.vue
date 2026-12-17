@@ -4,11 +4,11 @@ import PlaceThumb from '@/domains/place/components/PlaceThumb.vue'
 import type { SavedPlaceView } from '@/domains/place/composables/useSavedPlaces'
 import { formatNumber, toPercentWidth } from '@/shared/utils/format'
 
-defineProps<{ places: SavedPlaceView[] }>()
+defineProps<{ places: SavedPlaceView[]; completed: boolean; canMarkVisited: boolean }>()
 const emit = defineEmits<{
   more: []
   detail: [attractionId: string]
-  toggleVisit: [attractionId: string]
+  toggleVisit: [tripPlaceId: string]
 }>()
 
 function amountsOf(p: SavedPlaceView) {
@@ -28,19 +28,27 @@ function amountsOf(p: SavedPlaceView) {
     </div>
 
     <div class="rail no-scrollbar">
-      <div v-for="p in places" :key="p.attractionId" class="place">
+      <div v-for="p in places" :key="p.id" class="place">
         <div class="thumb">
-          <button type="button" class="thumb-btn" aria-label="상세보기" @click="emit('detail', p.attractionId)">
+          <button
+            type="button"
+            class="thumb-btn"
+            aria-label="상세보기"
+            :disabled="!p.attractionId"
+            @click="p.attractionId && emit('detail', p.attractionId)"
+          >
             <PlaceThumb :src="p.attraction.image" :alt="p.attraction.name" :icon-size="26" />
           </button>
           <button
+            v-if="!completed"
             type="button"
             class="visit"
-            :aria-label="p.visitedAt ? '방문 기록 취소' : '방문 완료로 표시'"
-            :aria-pressed="!!p.visitedAt"
-            @click="emit('toggleVisit', p.attractionId)"
+            :disabled="!p.visitedOn && !canMarkVisited"
+            :aria-label="p.visitedOn ? '방문 기록 취소' : '방문 완료로 표시'"
+            :aria-pressed="!!p.visitedOn"
+            @click="emit('toggleVisit', p.id)"
           >
-            <span class="visit-dot" :class="{ on: p.visitedAt }">
+            <span class="visit-dot" :class="{ on: p.visitedOn }">
               <AppIcon name="check" :size="14" :stroke-width="3" />
             </span>
           </button>

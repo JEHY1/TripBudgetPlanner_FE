@@ -18,6 +18,17 @@ export function todayISO(): string {
   return toISODate(new Date())
 }
 
+export function todaySeoulISO(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date())
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
 /** 두 날짜 사이 일수 차 (b - a) */
 export function diffDays(a: string, b: string): number {
   const ms = parseISODate(b).getTime() - parseISODate(a).getTime()

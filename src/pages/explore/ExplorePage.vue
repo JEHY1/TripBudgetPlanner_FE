@@ -1,42 +1,104 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import AttractionCard from './components/AttractionCard.vue'
-import { ATTRACTIONS, REGIONS } from '@/domains/place/mocks'
-import type { PlaceType } from '@/domains/place/types'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-
-const FILTERS: Array<{ key: PlaceType | 'all'; label: string }> = [
-  { key: 'all', label: '전체' },
-  { key: '역사·문화', label: '역사·문화' },
-  { key: '거리·맛집', label: '거리·맛집' },
-  { key: '자연·산책', label: '자연·산책' },
-]
+import { searchAttractions, type AttractionDto } from '@/domains/trip/api'
+import type { Attraction } from '@/domains/place/types'
 
 const router = useRouter()
-const { trip } = storeToRefs(useTripStore())
+const tripStore = useTripStore()
+const { trip, regions, regionsLoading, regionsError, attractionTypes, attractionTypesError } = storeToRefs(tripStore)
 const { savedIds } = useSavedPlaces()
 
 const query = ref('')
-const region = ref<string>(REGIONS.includes(trip.value.region as (typeof REGIONS)[number]) ? (trip.value.region as string) : REGIONS[0])
-const filter = ref<PlaceType | 'all'>('all')
+const regionId = ref('')
+const filterTypeId = ref('')
+const attractions = ref<Attraction[]>([])
+const searching = ref(false)
+const searchError = ref<string | null>(null)
+let searchSequence = 0
 
 const results = computed(() => {
   const q = query.value.trim()
-  return ATTRACTIONS.filter(
+  return attractions.value.filter(
     (a) =>
-      a.region === region.value &&
-      (filter.value === 'all' || a.type === filter.value) &&
       (!q || a.name.includes(q) || a.description.includes(q)),
   )
 })
 
+function toAttraction(dto: AttractionDto): Attraction {
+  return {
+    id: dto.id,
+    region: regions.value.find((region) => region.id === dto.regionId)?.name ?? '',
+    type: dto.type ?? attractionTypes.value.find((item) => item.id === dto.typeId)?.name ?? '관광지',
+    name: dto.name,
+    description: dto.description ?? '',
+    image: dto.imageUrl,
+    address: dto.address ?? '',
+  }
+}
+
+async function loadAttractions() {
+  const sequence = ++searchSequence
+  if (!regionId.value) {
+    attractions.value = []
+    searching.value = false
+    searchError.value = null
+    return
+  }
+  searching.value = true
+  searchError.value = null
+  try {
+    const response = await searchAttractions({
+      regionId: regionId.value,
+      typeId: filterTypeId.value || undefined,
+      keyword: query.value.trim() || undefined,
+    })
+    if (sequence === searchSequence) attractions.value = response.map(toAttraction)
+  } catch {
+    if (sequence === searchSequence) searchError.value = '관광지 목록을 불러오지 못했어요.'
+  } finally {
+    if (sequence === searchSequence) searching.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.allSettled([tripStore.loadRegions(), tripStore.loadAttractionTypes()])
+})
+
+watch(
+  [regions, () => trip.value.regionId],
+  () => {
+    if (trip.value.regionId && regions.value.some((region) => region.id === trip.value.regionId)) {
+      regionId.value = trip.value.regionId
+    } else if (!regionId.value || !regions.value.some((region) => region.id === regionId.value)) {
+      regionId.value = regions.value[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+watch([regionId, query, filterTypeId], () => void loadAttractions())
+
+function retryAttractionTypes() {
+  void tripStore.loadAttractionTypes(true).catch(() => undefined)
+}
+
 function openDetail(id: string) {
   router.push({ query: { sheet: 'place', id } })
+}
+
+async function retryRegions() {
+  try {
+    await tripStore.loadRegions(true)
+  } catch {
+    return
+  }
 }
 </script>
 
@@ -53,29 +115,63 @@ function openDetail(id: string) {
       </label>
     </div>
 
-    <div class="regions" role="tablist" aria-label="지역">
+    <div v-if="regions.length" class="regions" role="tablist" aria-label="지역">
       <button
-        v-for="r in REGIONS"
-        :key="r"
+        v-for="r in regions"
+        :key="r.id"
         type="button"
         role="tab"
         class="region"
-        :class="{ active: r === region }"
-        :aria-selected="r === region"
-        @click="region = r"
+        :class="{ active: r.id === regionId }"
+        :aria-selected="r.id === regionId"
+        :disabled="regionsLoading"
+        @click="regionId = r.id"
       >
-        {{ r }}
+        {{ r.name }}
       </button>
     </div>
+    <p v-if="regionsError && regions.length" class="status error" role="alert">
+      지역 목록을 새로고침하지 못했어요.
+      <button type="button" @click="retryRegions">다시 시도</button>
+    </p>
+    <p v-else-if="!regions.length && regionsLoading" class="status">지역 목록을 불러오는 중이에요.</p>
+    <p v-else-if="!regions.length" class="status error" role="alert">
+      지역 목록을 사용할 수 없어요.
+      <button type="button" @click="retryRegions">다시 시도</button>
+    </p>
 
-    <div class="filters no-scrollbar">
-      <ChipButton v-for="f in FILTERS" :key="f.key" :selected="filter === f.key" @click="filter = f.key">
-        {{ f.label }}
+    <div v-if="regions.length" class="filters no-scrollbar" role="tablist" aria-label="관광지 유형">
+      <ChipButton
+        :selected="filterTypeId === ''"
+        role="tab"
+        :aria-selected="filterTypeId === ''"
+        @click="filterTypeId = ''"
+      >
+        전체
+      </ChipButton>
+      <ChipButton
+        v-for="type in attractionTypes"
+        :key="type.id"
+        role="tab"
+        :selected="filterTypeId === type.id"
+        :aria-selected="filterTypeId === type.id"
+        @click="filterTypeId = type.id"
+      >
+        {{ type.name }}
       </ChipButton>
     </div>
+    <p v-if="attractionTypesError" class="status error" role="alert">
+      관광지 유형을 불러오지 못했어요.
+      <button type="button" @click="retryAttractionTypes">다시 시도</button>
+    </p>
 
     <div class="list">
-      <span class="count">{{ results.length }}곳 · TourAPI를 가정한 가상 목록</span>
+      <span class="count">{{ results.length }}곳</span>
+      <p v-if="searching" class="status">관광지를 찾고 있어요.</p>
+      <p v-if="searchError" class="status error" role="alert">
+        {{ searchError }}
+        <button type="button" @click="loadAttractions">다시 시도</button>
+      </p>
       <AttractionCard
         v-for="a in results"
         :key="a.id"
@@ -85,9 +181,9 @@ function openDetail(id: string) {
         @detail="openDetail(a.id)"
         @add="openDetail(a.id)"
       />
-      <div v-if="results.length === 0" class="empty">
+      <div v-if="!searching && !searchError && results.length === 0" class="empty">
         <b>찾는 장소가 보이지 않나요?</b>
-        <p>{{ region }} 표본만 제공하는 시연이에요.<br />검색어나 필터를 바꿔 보세요.</p>
+        <p>검색어나 필터를 바꿔 보세요.</p>
       </div>
     </div>
   </div>
@@ -202,5 +298,18 @@ h1 {
   font-size: 14px;
   color: var(--color-text-faint);
   line-height: 1.6;
+}
+.status {
+  padding: 8px 16px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.status.error {
+  color: var(--color-danger);
+}
+.status button {
+  margin-left: 6px;
+  color: var(--color-brand);
+  font-weight: 700;
 }
 </style>

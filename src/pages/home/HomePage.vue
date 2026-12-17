@@ -14,6 +14,7 @@ import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useExpenseRows } from '@/domains/expense/composables/useExpenseRows'
 import { formatWon, toPercentWidth } from '@/shared/utils/format'
+import { useToast } from '@/shared/composables/useToast'
 
 const RECENT_LIMIT = 3
 
@@ -31,8 +32,15 @@ const schedule = useTripSchedule()
 const budget = useBudgetSummary()
 const { places } = useSavedPlaces()
 const { rows } = useExpenseRows()
+const toast = useToast()
 
+const visibleQuickActions = computed(() =>
+  trip.value.completed ? QUICK_ACTIONS.filter((action) => action.key !== 'record') : QUICK_ACTIONS,
+)
 const recentRows = computed(() => rows.value.slice(0, RECENT_LIMIT))
+const canMarkVisited = computed(
+  () => schedule.today >= trip.value.startDate && schedule.today <= trip.value.endDate,
+)
 
 const stage = computed(() => {
   switch (schedule.status.value) {
@@ -48,6 +56,14 @@ const stage = computed(() => {
 function onQuickAction(key: string) {
   const routes: Record<string, string> = { record: '/record', explore: '/explore', budget: '/budget', report: '/report' }
   router.push(routes[key])
+}
+
+async function toggleVisited(placeId: string) {
+  try {
+    await tripStore.toggleVisited(placeId, schedule.today)
+  } catch {
+    toast.show('방문 기록을 저장하지 못했어요. 다시 시도해 주세요.')
+  }
 }
 </script>
 
@@ -72,13 +88,15 @@ function onQuickAction(key: string) {
       @manage="router.push('/budget')"
     />
 
-    <QuickActions :actions="QUICK_ACTIONS" @select="onQuickAction" />
+    <QuickActions :actions="visibleQuickActions" @select="onQuickAction" />
 
     <SavedPlaceList
       :places="places"
+      :completed="trip.completed"
+      :can-mark-visited="canMarkVisited"
       @more="router.push('/explore')"
       @detail="router.push({ query: { sheet: 'place', id: $event } })"
-      @toggle-visit="tripStore.toggleVisited($event, schedule.today)"
+      @toggle-visit="toggleVisited"
     />
 
     <RecentExpenseList

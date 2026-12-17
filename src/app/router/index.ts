@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import TabLayout from '@/app/layouts/TabLayout.vue'
 import HomePage from '@/pages/home/HomePage.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/pages/auth/AuthPage.vue') },
@@ -21,6 +22,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/budget', name: 'budget', component: () => import('@/pages/budget/BudgetPage.vue') },
   { path: '/record', name: 'record', component: () => import('@/pages/record/RecordPage.vue') },
   { path: '/trips/new', name: 'new-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
+  { path: '/trips/:tripId/edit', name: 'edit-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
   { path: '/done', name: 'done', component: () => import('@/pages/done/DonePage.vue') },
   { path: '/account', name: 'account', component: () => import('@/pages/account/AccountPage.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
@@ -46,5 +48,37 @@ router.beforeEach(async (to) => {
   }
 
   if (!authenticated) return { name: 'login', query: { redirect: to.fullPath } }
+
+  const trips = useTripStore()
+  const userId = auth.user?.id
+  if (!userId) return { name: 'login', query: { redirect: to.fullPath } }
+  trips.setOwner(userId)
+
+  if (to.name === 'new-trip' || to.name === 'account') return true
+
+  try {
+    await trips.initialize(userId)
+  } catch {
+    return true
+  }
+  if (auth.user?.id !== userId) return false
+
+  if (trips.trips.length === 0) return { name: 'new-trip' }
+
+  const requestedTripId = typeof to.params.tripId === 'string' ? to.params.tripId : null
+  if (requestedTripId) {
+    const requestedTrip = trips.trips.find((item) => item.id === requestedTripId)
+    if (!requestedTrip) return { name: 'home' }
+    if (trips.currentId !== requestedTripId) {
+      try {
+        await trips.selectTrip(requestedTripId)
+      } catch {
+        return false
+      }
+      if (auth.user?.id !== userId) return false
+    }
+    if (to.name === 'edit-trip' && requestedTrip.completed) return { name: 'home' }
+  }
+
   return true
 })
