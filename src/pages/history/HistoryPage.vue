@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
@@ -13,6 +15,36 @@ import { formatLongDay } from '@/shared/utils/date'
 import { formatWon } from '@/shared/utils/format'
 
 const router = useRouter()
+const tripStore = useTripStore()
+const { current } = storeToRefs(tripStore)
+const reloading = ref(false)
+const migrating = ref(false)
+
+/** 이 기기에만 남은(서버로 아직 못 옮긴) 소비 */
+const pendingCount = computed(() => current.value.pendingLocalExpenses.length)
+const pendingFailed = computed(() => current.value.pendingLocalExpenses.some((item) => item.lastError !== null))
+
+async function reloadExpenses() {
+  if (reloading.value) return
+  reloading.value = true
+  try {
+    await tripStore.refreshExpenses()
+  } catch {
+    // 오류는 expensesError로 표시한다.
+  } finally {
+    reloading.value = false
+  }
+}
+
+async function retryMigration() {
+  if (migrating.value) return
+  migrating.value = true
+  try {
+    await tripStore.retryLocalExpenseMigration()
+  } finally {
+    migrating.value = false
+  }
+}
 const { sorted } = useExpenseRows()
 const { spent } = useBudgetSummary()
 const { tripDates } = useTripSchedule()
@@ -71,6 +103,18 @@ const summary = computed(() => {
       <span class="summary">{{ summary }}</span>
     </div>
 
+    <div v-if="current.expensesError" class="notice" role="alert">
+      <span>소비 내역을 불러오지 못했어요.</span>
+      <button type="button" :disabled="reloading" @click="reloadExpenses">다시 시도</button>
+    </div>
+    <div v-if="pendingCount > 0" class="notice">
+      <span>
+        이 기기에만 저장된 기록 {{ pendingCount }}건을 서버로 옮기는 중이에요.
+        <template v-if="pendingFailed">일부는 날짜·장소를 확인해야 해서 아직 옮기지 못했어요.</template>
+      </span>
+      <button type="button" :disabled="migrating || !!current.expensesError" @click="retryMigration">다시 시도</button>
+    </div>
+
     <div class="search-wrap">
       <label class="search">
         <AppIcon name="search" :size="18" class="search-icon" />
@@ -125,6 +169,25 @@ const summary = computed(() => {
 .summary {
   font-size: 13px;
   color: var(--color-text-faint);
+}
+.notice {
+  margin: 0 16px 10px;
+  background: var(--color-notice-soft);
+  border-radius: 16px;
+  padding: 8px 8px 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--color-notice-text);
+}
+.notice button {
+  flex: none;
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 10px;
+  font-weight: 700;
+  color: var(--color-brand);
 }
 .search-wrap {
   padding: 0 16px 8px;

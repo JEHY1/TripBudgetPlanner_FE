@@ -29,7 +29,8 @@ export function expenseTargetName(expense: Expense): string {
     const saved = [...workspace.places, ...workspace.removedPlaces].find(
       (place) => place.id === expense.tripPlaceId,
     )
-    return saved?.name ?? '알 수 없는 장소'
+    // 소비 응답에는 장소 이름 스냅샷이 없어 빠진 장소는 이 기기에 남은 스냅샷으로만 이름을 알 수 있다.
+    return saved?.name ?? '여행에서 뺀 장소'
   }
   return COMMON_COSTS[commonKeyOf(expense)].name
 }

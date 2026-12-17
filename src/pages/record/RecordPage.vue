@@ -12,6 +12,7 @@ import { useRecordForm } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import { useToast } from '@/shared/composables/useToast'
+import { ApiError } from '@/shared/api/client'
 
 const QUICK_ADDS = [
   { label: '+5천', value: 5_000 },
@@ -46,8 +47,8 @@ function onBack() {
   else leave()
 }
 
-function onSave() {
-  const id = form.save()
+async function onSave() {
+  const id = await form.save()
   if (!id) return
   if (form.isEdit) {
     toast.show('기록을 수정했어요.')
@@ -58,12 +59,31 @@ function onSave() {
 }
 
 const confirmDelete = ref(false)
-function deleteExpense() {
-  if (!form.editingExpense) return
-  tripStore.deleteExpense(form.editingExpense.id)
-  confirmDelete.value = false
-  toast.show('기록을 삭제했어요.')
-  leave()
+const deleting = ref(false)
+async function deleteExpense() {
+  if (!form.editingExpense || deleting.value) return
+  deleting.value = true
+  try {
+    await tripStore.deleteExpense(form.editingExpense.id)
+    confirmDelete.value = false
+    toast.show('기록을 삭제했어요.')
+    leave()
+  } catch (failure) {
+    confirmDelete.value = false
+    const code = failure instanceof ApiError ? failure.code : null
+    toast.show(
+      code === 'VERSION_CONFLICT'
+        ? '다른 곳에서 이 기록이 바뀌었어요. 최신 내용을 확인한 뒤 다시 삭제해 주세요.'
+        : code === 'TRIP_COMPLETED'
+          ? '완료한 여행의 기록은 삭제할 수 없어요.'
+          : code === 'NETWORK_ERROR'
+            ? '네트워크 연결을 확인하고 다시 시도해 주세요.'
+            : '기록을 삭제하지 못했어요. 다시 시도해 주세요.',
+      3200,
+    )
+  } finally {
+    deleting.value = false
+  }
 }
 </script>
 
@@ -144,13 +164,15 @@ function deleteExpense() {
         <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
       </div>
       <div class="bottom bordered">
-        <button type="button" class="primary" @click="onSave">{{ form.isEdit ? '수정 완료' : '기록하기' }}</button>
+        <button type="button" class="primary" :disabled="form.pending.value" @click="onSave">
+          {{ form.pending.value ? '저장 중…' : form.isEdit ? '수정 완료' : '기록하기' }}
+        </button>
       </div>
     </template>
 
     <BottomSheet v-if="confirmDelete" title="이 기록을 삭제할까요?" subtitle="삭제한 기록은 되돌릴 수 없어요." @close="confirmDelete = false">
       <template #footer>
-        <button type="button" class="primary danger" @click="deleteExpense">삭제하기</button>
+        <button type="button" class="primary danger" :disabled="deleting" @click="deleteExpense">삭제하기</button>
         <button type="button" class="secondary" @click="confirmDelete = false">취소</button>
       </template>
     </BottomSheet>
