@@ -3,6 +3,7 @@ import TabLayout from '@/app/layouts/TabLayout.vue'
 import HomePage from '@/pages/home/HomePage.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { resolvePushOpenTarget } from '@/domains/notification/pushOpen'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/pages/auth/AuthPage.vue') },
@@ -27,6 +28,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/done', name: 'done', component: () => import('@/pages/done/DonePage.vue') },
   { path: '/account', name: 'account', component: () => import('@/pages/account/AccountPage.vue') },
   { path: '/notifications', name: 'notifications', component: () => import('@/pages/notifications/NotificationsPage.vue') },
+  // 푸시 알림 클릭 진입점. 화면을 그리지 않고 가드에서 실제 화면으로 보낸다.
+  { path: '/push-open', name: 'push-open', component: () => import('@/pages/notifications/NotificationsPage.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
@@ -55,6 +58,8 @@ router.beforeEach(async (to) => {
   const userId = auth.user?.id
   if (!userId) return { name: 'login', query: { redirect: to.fullPath } }
   trips.setOwner(userId)
+
+  if (to.name === 'push-open') return resolvePushOpenTarget(to.query, userId)
 
   if (to.name === 'new-trip' || to.name === 'account' || to.name === 'notifications') return true
 

@@ -33,6 +33,8 @@ export interface NotificationPreferencesDto {
   budget80Enabled: boolean
   budgetExceededEnabled: boolean
   dailyTargetExceededEnabled: boolean
+  /** 만들어진 알림을 등록된 브라우저에 웹 푸시로도 보낸다(D20, 기본 false). PUT에서 필수 */
+  webPushEnabled: boolean
   timeZone: 'Asia/Seoul'
 }
 
@@ -64,8 +66,9 @@ export function getNotificationPreferences(): Promise<NotificationPreferencesDto
 }
 
 /**
- * 설정 전체 교체. 불리언 4개는 모두 필수, `timeZone`은 읽기 전용이라 보내지 않는다
- * (`Asia/Seoul` 외 값은 400 `VALIDATION_ERROR`).
+ * 설정 전체 교체. 불리언 5개(`webPushEnabled` 포함)는 모두 필수라 항상 넣는다
+ * (빠지면 400 `VALIDATION_ERROR`, field `webPushEnabled`, code `REQUIRED`).
+ * `timeZone`은 읽기 전용이라 보내지 않는다(`Asia/Seoul` 외 값은 400 `VALIDATION_ERROR`).
  */
 export function updateNotificationPreferences(input: NotificationPreferencesInput): Promise<NotificationPreferencesDto> {
   const body: NotificationPreferencesInput = {
@@ -73,6 +76,63 @@ export function updateNotificationPreferences(input: NotificationPreferencesInpu
     budget80Enabled: input.budget80Enabled,
     budgetExceededEnabled: input.budgetExceededEnabled,
     dailyTargetExceededEnabled: input.dailyTargetExceededEnabled,
+    webPushEnabled: input.webPushEnabled === true,
   }
   return apiRequest<NotificationPreferencesDto>('/users/me/notification-preferences', { method: 'PUT', body })
+}
+
+/** 계약 `VapidPublicKey`. 압축하지 않은 P-256 공개키(65바이트) base64url */
+export interface VapidPublicKeyDto {
+  publicKey: string
+}
+
+/** 계약 `PushSubscriptionCreate` = 브라우저 `PushSubscription.toJSON()` */
+export interface PushSubscriptionCreateDto {
+  endpoint: string
+  expirationTime?: number | null
+  keys: { p256dh: string; auth: string }
+}
+
+/** 계약 `PushSubscription`. endpoint·키는 응답에 없다. */
+export interface PushSubscriptionDto {
+  id: string
+  createdAt: string
+  expirationTime: string | null
+}
+
+/** 계약 `WebPushMessage`. 서비스 워커가 `event.data.json()`으로 읽는 푸시 본문 */
+export interface WebPushMessageDto {
+  payloadVersion: 1
+  notificationId: string
+  type: NotificationType
+  tripId: string | null
+  reportId: string | null
+  title: string
+  body: string
+}
+
+/**
+ * 서버 VAPID 공개키를 받는다. 서버에 키가 없거나 웹 푸시가 꺼져 있으면 503 `WEB_PUSH_UNAVAILABLE`.
+ * 키는 FE에 두지 않고 매번 서버에서 받는다.
+ */
+export function getVapidPublicKey(): Promise<VapidPublicKeyDto> {
+  return apiRequest<VapidPublicKeyDto>('/push/vapid-public-key')
+}
+
+/**
+ * 이 브라우저의 구독을 등록·갱신한다(endpoint 기준 upsert: 새 구독 201, 같은 endpoint 200·같은 `id`).
+ * `subscription.toJSON()`을 그대로 보낸다. 멱등이라 Idempotency-Key가 없다.
+ */
+export function registerPushSubscription(subscription: PushSubscriptionCreateDto): Promise<PushSubscriptionDto> {
+  const body: PushSubscriptionCreateDto = {
+    endpoint: subscription.endpoint,
+    expirationTime: subscription.expirationTime ?? null,
+    keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+  }
+  return apiRequest<PushSubscriptionDto>('/users/me/push-subscriptions', { method: 'PUT', body })
+}
+
+/** 구독 해제(204). 없거나 이미 해제됐거나 다른 사용자의 구독이면 404라, 호출하는 쪽에서 해제된 것으로 본다. */
+export function deletePushSubscription(subscriptionId: string): Promise<void> {
+  return apiRequest<void>(`/users/me/push-subscriptions/${encodeURIComponent(subscriptionId)}`, { method: 'DELETE' })
 }
