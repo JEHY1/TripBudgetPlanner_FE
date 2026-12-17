@@ -176,14 +176,16 @@ export const useWebPushStore = defineStore('webPush', () => {
   }
 
   /**
-   * 설정 토글을 끌 때 부른다. `webPushEnabled: false`를 저장하고(실패하면 던짐),
-   * 이 브라우저 구독은 최선을 다해 해제한다.
+   * 설정 토글을 끌 때 부른다(계약 D22 순서).
+   * 1) `unsubscribe()` 2) `DELETE /users/me/push-subscriptions/{id}`(404는 해제된 것으로 보고 계속)
+   * 3) `webPushEnabled: false` 저장. 1)~2)의 실패는 삼키고 3)으로 진행하며, 3)이 실패하면 던진다.
    */
   async function disable() {
     const notifications = useNotificationStore()
-    const current = notifications.preferences ?? (await notifications.loadPreferences())
     busy.value = true
     try {
+      await unsubscribeAndDelete()
+      const current = notifications.preferences ?? (await notifications.loadPreferences())
       await notifications.savePreferences({
         dailyReportInAppEnabled: current.dailyReportInAppEnabled,
         budget80Enabled: current.budget80Enabled,
@@ -191,14 +193,15 @@ export const useWebPushStore = defineStore('webPush', () => {
         dailyTargetExceededEnabled: current.dailyTargetExceededEnabled,
         webPushEnabled: false,
       })
-      await unsubscribeAndDelete()
     } finally {
       busy.value = false
     }
   }
 
   /**
-   * 로그아웃 직전에 부른다(인증이 살아 있을 때 DELETE). 어떤 실패도 던지지 않아 로그아웃을 막지 않는다.
+   * 로그아웃 직전에 부른다(인증이 살아 있을 때 DELETE). 계약 D22대로 `unsubscribe()`와 DELETE만 하고
+   * `webPushEnabled`는 바꾸지 않는다(계정 설정이라 다른 기기는 계속 받는다).
+   * 어떤 실패도 던지지 않아 로그아웃을 막지 않는다.
    */
   async function teardownForLogout() {
     try {
