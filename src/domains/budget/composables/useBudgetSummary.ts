@@ -16,11 +16,16 @@ export function useBudgetSummary() {
   const isOver = computed(() => hasBudget.value && remaining.value < 0)
   const rate = computed(() => (hasBudget.value ? spent.value / (budget.value as number) : 0))
 
-  /** 장소별 + 공통 비용 계획 합계 (미정은 0으로 셈) */
+  /**
+   * 장소별 + 공통 비용 계획 합계 (미정은 0으로 셈). 서버 예산 요약의 `allocated`를 쓰고,
+   * 아직 못 불러왔으면 장소 계획만 더한 값을 임시로 보여준다.
+   */
   const allocated = computed(
-    () =>
-      current.value.places.reduce((s, p) => s + (p.plannedCost ?? 0), 0) +
-      Object.values(current.value.commonPlans).reduce((s, v) => s + v, 0),
+    () => current.value.budget?.allocated ?? current.value.places.reduce((s, p) => s + (p.plannedCost ?? 0), 0),
+  )
+  /** `budget - allocated`. 예산 미정이면 null (0으로 오인하지 않음) */
+  const unallocated = computed(() =>
+    current.value.budget ? current.value.budget.unallocated : budget.value === null ? null : budget.value - allocated.value,
   )
 
   const hero = computed(() => {
@@ -48,5 +53,5 @@ export function useBudgetSummary() {
     return { label: '남은 예산', amount: formatWon(remaining.value), line, color: 'var(--color-brand)' }
   })
 
-  return { spent, budget, hasBudget, remaining, isOver, rate, allocated, hero }
+  return { spent, budget, hasBudget, remaining, isOver, rate, allocated, unallocated, hero }
 }

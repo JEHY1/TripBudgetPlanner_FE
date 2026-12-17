@@ -61,7 +61,8 @@ export function useBudgetAllocations() {
       const spent = current.value.expenses
         .filter((e) => !e.tripPlaceId && commonKeyOf(e) === key)
         .reduce((s, e) => s + e.amount, 0)
-      return toRow({ kind: 'common', id: key }, COMMON_COSTS[key].name, COMMON_ALLOC_COLORS[key], current.value.commonPlans[key], spent)
+      const plan = current.value.budget?.commonCosts.find((row) => row.costType === key)?.plannedCost ?? null
+      return toRow({ kind: 'common', id: key }, COMMON_COSTS[key].name, COMMON_ALLOC_COLORS[key], plan, spent)
     }),
   )
 

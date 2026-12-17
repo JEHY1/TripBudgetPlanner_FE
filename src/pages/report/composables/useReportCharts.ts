@@ -60,7 +60,7 @@ export function useReportCharts() {
     const commonItems = COMMON_COST_ORDER.map((key) => ({
       key,
       name: COMMON_COSTS[key].name,
-      plan: current.value.commonPlans[key] as number | null,
+      plan: current.value.budget?.commonCosts.find((row) => row.costType === key)?.plannedCost ?? null,
       spent: expenses.value.filter((e) => !e.tripPlaceId && commonKeyOf(e) === key).reduce((s, e) => s + e.amount, 0),
     })).filter((c) => (c.plan ?? 0) > 0 || c.spent > 0)
 
