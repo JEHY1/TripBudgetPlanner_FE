@@ -46,7 +46,7 @@ export function useBudgetAllocations() {
   const placeRows = computed(() =>
     places.value.map((p, i) =>
       toRow(
-        { kind: 'place', id: p.attractionId },
+        { kind: 'place', id: p.id },
         p.attraction.name,
         PLACE_ALLOC_COLORS[i % PLACE_ALLOC_COLORS.length],
         p.plannedCost,

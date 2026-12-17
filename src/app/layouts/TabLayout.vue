@@ -32,6 +32,10 @@ function closeSheet() {
   else router.replace({ query: {} })
 }
 
+function editTrip(id: string) {
+  router.push({ name: 'edit-trip', params: { tripId: id } })
+}
+
 const showPlanBar = computed(() => activeKey.value === 'explore' && current.value.places.length > 0 && !sheet.value)
 
 /* 탭 전환 시 스크롤 위치 초기화 */
@@ -61,7 +65,12 @@ watch(
 
     <BottomNav :items="NAV_ITEMS" :active-key="activeKey" center-label="소비 기록하기" @center="router.push('/record')" />
 
-    <TripSwitcherSheet v-if="sheet === 'trips'" @close="closeSheet" @create="router.replace('/trips/new')" />
+    <TripSwitcherSheet
+      v-if="sheet === 'trips'"
+      @close="closeSheet"
+      @create="router.replace('/trips/new')"
+      @edit="editTrip"
+    />
     <PlaceDetailSheet
       v-else-if="sheet === 'place' && sheetPlaceId"
       :attraction-id="sheetPlaceId"

@@ -59,14 +59,18 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   const memo = ref(editingExpense?.memo ?? '')
 
   const targetOptions = computed<TargetOption[]>(() => [
-    ...places.value.map((p) => ({
+    ...places.value.flatMap((p) =>
+      p.attractionId
+        ? [{
       key: `place:${p.attractionId}`,
       target: { kind: 'place', id: p.attractionId } as RecordTarget,
       name: p.attraction.name,
       sub: p.plannedCost > 0 ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}` : `쓴 돈 ${formatWon(p.spent)}`,
       img: p.attraction.image,
       icon: 'pin' as IconName,
-    })),
+          }]
+        : [],
+    ),
     ...COMMON_COST_ORDER.map((key) => ({
       key: `common:${key}`,
       target: { kind: 'common', id: key } as RecordTarget,
@@ -108,7 +112,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   const error = ref<string | null>(null)
 
   function validate(): boolean {
-    if (amountInput.amount.value <= 0) error.value = '금액을 입력해 주세요.'
+    if (current.value.trip.completed) error.value = '완료한 여행의 소비 기록은 조회만 할 수 있어요.'
+    else if (amountInput.amount.value <= 0) error.value = '금액을 입력해 주세요.'
     else if (!target.value) error.value = '어디에 썼는지 골라 주세요.'
     else if (!date.value) error.value = '날짜를 골라 주세요.'
     else if (date.value > today) error.value = '미래 날짜에는 기록할 수 없어요.'

@@ -4,7 +4,7 @@ export type PlaceType = '역사·문화' | '거리·맛집' | '자연·산책'
 export interface Attraction {
   id: string
   region: string
-  type: PlaceType
+  type: string
   name: string
   description: string
   image: string | null
@@ -13,8 +13,12 @@ export interface Attraction {
 
 /** 여행에 담은 장소 */
 export interface SavedPlace {
-  attractionId: string
+  id: string
+  attractionId: string | null
+  name: string
+  address: string | null
+  imageUrl: string | null
   /** 장소별 예상 비용(나의 계획) */
   plannedCost: number
-  visitedAt: string | null // YYYY-MM-DD
+  visitedOn: string | null // YYYY-MM-DD
 }

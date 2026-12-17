@@ -48,7 +48,17 @@ export function useReportCharts() {
 
   /* ---------- 장소별 (장소 + 공통 비용) ---------- */
   const placeRows = computed(() => {
-    const placeItems = places.value.map((p) => ({ key: p.attractionId, name: p.attraction.name, plan: p.plannedCost, spent: p.spent }))
+    const placeItems = places.value.map((p) => ({ key: p.id, name: p.name, plan: p.plannedCost, spent: p.spent }))
+    const removedItems = current.value.removedPlaces.flatMap((place) => {
+      const spent = place.attractionId
+        ? expenses.value
+            .filter((expense) => expense.attractionId === place.attractionId)
+            .reduce((sum, expense) => sum + expense.amount, 0)
+        : 0
+      return spent > 0
+        ? [{ key: place.id, name: place.name, plan: place.plannedCost, spent }]
+        : []
+    })
     const commonItems = COMMON_COST_ORDER.map((key) => ({
       key,
       name: COMMON_COSTS[key].name,
@@ -56,7 +66,7 @@ export function useReportCharts() {
       spent: expenses.value.filter((e) => !e.attractionId && commonKeyOf(e) === key).reduce((s, e) => s + e.amount, 0),
     })).filter((c) => c.plan > 0 || c.spent > 0)
 
-    const items = [...placeItems, ...commonItems]
+    const items = [...placeItems, ...removedItems, ...commonItems]
     const scale = Math.max(1, ...items.map((i) => Math.max(i.plan, i.spent)))
 
     return items.map((i) => {
@@ -102,8 +112,13 @@ export function useReportCharts() {
   /* ---------- 방문한 장소 ---------- */
   const visited = computed(() =>
     places.value
-      .filter((p) => p.visitedAt)
-      .map((p) => ({ id: p.attractionId, name: p.attraction.name, date: formatMonthDay(p.visitedAt as string) })),
+      .filter((p) => p.visitedOn)
+      .map((p) => ({
+        id: p.id,
+        attractionId: p.attractionId,
+        name: p.name,
+        date: formatMonthDay(p.visitedOn as string),
+      })),
   )
 
   return { categoryRows, topCategory, donutBackground, placeRows, dayCols, visited }

@@ -5,6 +5,7 @@ export type KeypadKey = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '0
 
 const KEYS: KeypadKey[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'back']
 
+withDefaults(defineProps<{ disabled?: boolean }>(), { disabled: false })
 const emit = defineEmits<{ press: [key: KeypadKey] }>()
 </script>
 
@@ -15,6 +16,7 @@ const emit = defineEmits<{ press: [key: KeypadKey] }>()
       :key="key"
       type="button"
       class="key"
+      :disabled="disabled"
       :aria-label="key === 'back' ? '한 글자 지우기' : key"
       @click="emit('press', key)"
     >
@@ -41,5 +43,8 @@ const emit = defineEmits<{ press: [key: KeypadKey] }>()
 }
 .key:active {
   background: var(--color-bg);
+}
+.key:disabled {
+  opacity: 0.5;
 }
 </style>

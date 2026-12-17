@@ -2,7 +2,7 @@
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import type { AllocRow } from '@/domains/budget/composables/useBudgetAllocations'
 
-defineProps<{ title: string; rows: AllocRow[]; emptyText?: string }>()
+defineProps<{ title: string; rows: AllocRow[]; emptyText?: string; readonly?: boolean }>()
 const emit = defineEmits<{ select: [row: AllocRow] }>()
 </script>
 
@@ -10,7 +10,14 @@ const emit = defineEmits<{ select: [row: AllocRow] }>()
   <section class="card alloc">
     <h2>{{ title }}</h2>
     <p v-if="rows.length === 0 && emptyText" class="empty">{{ emptyText }}</p>
-    <button v-for="a in rows" :key="a.name" type="button" class="row" @click="emit('select', a)">
+    <button
+      v-for="a in rows"
+      :key="a.name"
+      type="button"
+      class="row"
+      :disabled="readonly"
+      @click="emit('select', a)"
+    >
       <span class="swatch" :style="{ background: a.color }" />
       <span class="body">
         <span class="line">
@@ -50,6 +57,9 @@ h2 {
 }
 .row:active {
   background: var(--color-surface-sub);
+}
+.row:disabled {
+  cursor: default;
 }
 .swatch {
   flex: none;

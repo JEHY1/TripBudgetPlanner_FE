@@ -1,7 +1,6 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { findAttraction } from '@/domains/place/composables/useSavedPlaces'
 import { COMMON_COSTS, EXPENSE_CATEGORIES } from '../constants'
 import type { CommonCostKey, Expense } from '../types'
 import type { IconName } from '@/shared/components/icon/icons'
@@ -25,7 +24,13 @@ export function commonKeyOf(expense: Pick<Expense, 'category'>): CommonCostKey {
 }
 
 export function expenseTargetName(expense: Expense): string {
-  if (expense.attractionId) return findAttraction(expense.attractionId)?.name ?? '알 수 없는 장소'
+  if (expense.attractionId) {
+    const workspace = useTripStore().current
+    const saved = [...workspace.places, ...workspace.removedPlaces].find(
+      (place) => place.attractionId === expense.attractionId,
+    )
+    return saved?.name ?? '알 수 없는 장소'
+  }
   return COMMON_COSTS[commonKeyOf(expense)].name
 }
 

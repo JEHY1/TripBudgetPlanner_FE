@@ -1,34 +1,76 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { REGIONS } from '@/domains/place/mocks'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
-import { diffDays, todayISO } from '@/shared/utils/date'
+import { diffDays, todaySeoulISO } from '@/shared/utils/date'
+import { ApiError } from '@/shared/api/client'
+import type { KeypadKey } from '@/shared/components/form/NumberKeypad.vue'
 
-const TOTAL_STEPS = 3
-
+const route = useRoute()
 const router = useRouter()
 const tripStore = useTripStore()
 
-const step = ref(1)
-const name = ref('')
-const region = ref<string | null>(null)
-const startDate = ref(todayISO())
-const endDate = ref(todayISO())
-const budget = useAmountInput(0)
-const error = ref<string | null>(null)
+const editing = computed(() => typeof route.params.tripId === 'string')
+const editingTrip = computed(() => tripStore.trip)
+const editableDates = computed(() => !editing.value || editingTrip.value.status === 'PLANNING')
+const totalSteps = computed(() => (editing.value ? (editableDates.value ? 2 : 1) : 3))
 
-const progress = computed(() => `${(step.value / TOTAL_STEPS) * 100}%`)
+const step = ref(1)
+const name = ref(editing.value ? editingTrip.value.name : '')
+const regionId = ref<string | null>(editing.value ? editingTrip.value.regionId : null)
+const startDate = ref(editing.value ? editingTrip.value.startDate : todaySeoulISO())
+const endDate = ref(editing.value ? editingTrip.value.endDate : todaySeoulISO())
+const budget = useAmountInput(0)
+const budgetSet = ref(false)
+const error = ref<string | null>(null)
+const pending = ref(false)
+const { regions, regionsLoading, regionsError } = storeToRefs(tripStore)
+let lastCreateBody = ''
+let idempotencyKey = ''
+
+watch(editableDates, (editable) => {
+  if (!editable && step.value > 1) {
+    step.value = 1
+    error.value = '여행이 시작되어 날짜를 수정할 수 없어요. 변경한 이름과 지역은 다시 저장할 수 있어요.'
+  }
+})
+
+watch(
+  () => editingTrip.value.completed,
+  (completed) => {
+    if (editing.value && completed) void router.replace('/')
+  },
+)
+
+const progress = computed(() => `${(step.value / totalSteps.value) * 100}%`)
 const nightsText = computed(() => {
   const days = diffDays(startDate.value, endDate.value)
   if (Number.isNaN(days) || days < 0) return '오는 날을 가는 날 이후로 골라 주세요'
   return days === 0 ? '당일치기 여행이에요' : `${days}박 ${days + 1}일 여행이에요`
 })
+
+onMounted(async () => {
+  try {
+    await tripStore.loadRegions()
+  } catch {
+    error.value = '지역 목록을 불러오지 못했어요. 다시 시도해 주세요.'
+  }
+})
+
+async function retryRegions() {
+  error.value = null
+  try {
+    await tripStore.loadRegions(true)
+  } catch {
+    error.value = '지역 목록을 불러오지 못했어요. 다시 시도해 주세요.'
+  }
+}
 
 function validate(): boolean {
   error.value = null
@@ -36,24 +78,72 @@ function validate(): boolean {
   if (step.value === 2 && (!startDate.value || !endDate.value || endDate.value < startDate.value)) {
     error.value = '여행 기간을 다시 확인해 주세요.'
   }
+  if (
+    editing.value &&
+    step.value === 2 &&
+    tripStore.current.places.some(
+      (place) => place.visitedOn && (place.visitedOn < startDate.value || place.visitedOn > endDate.value),
+    )
+  ) {
+    error.value = '저장된 장소의 방문일이 새 여행 기간에 포함되도록 먼저 수정해 주세요.'
+  }
   return error.value === null
 }
 
-function create(withBudget: boolean) {
-  tripStore.createTrip({
-    name: name.value.trim(),
-    region: region.value,
-    startDate: startDate.value,
-    endDate: endDate.value,
-    budget: withBudget && budget.amount.value > 0 ? budget.amount.value : null,
-  })
-  router.replace({ path: '/done', query: { type: 'trip' } })
+function errorText(cause: unknown) {
+  if (!(cause instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
+  if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없습니다. 같은 내용으로 다시 시도해 주세요.'
+  if (cause.code === 'PRECONDITION_FAILED' || cause.status === 412) {
+    return '여행 정보가 다른 곳에서 변경됐어요. 최신 정보를 확인한 뒤 다시 저장해 주세요.'
+  }
+  if (cause.code === 'VISIT_DATE_OUTSIDE_TRIP') {
+    return '저장된 장소의 방문일이 여행 기간을 벗어나도록 변경할 수 없습니다.'
+  }
+  if (cause.code === 'IDEMPOTENCY_KEY_REUSED') return '입력 내용이 변경됐어요. 다시 저장해 주세요.'
+  return '여행 정보를 확인하고 다시 시도해 주세요.'
+}
+
+async function submit() {
+  if (pending.value || !validate()) return
+  pending.value = true
+  error.value = null
+  try {
+    if (editing.value) {
+      await tripStore.updateTrip({
+        name: name.value.trim(),
+        regionId: regionId.value,
+        startDate: editableDates.value ? startDate.value : editingTrip.value.startDate,
+        endDate: editableDates.value ? endDate.value : editingTrip.value.endDate,
+      })
+      await router.replace('/')
+      return
+    }
+
+    const input = {
+      name: name.value.trim(),
+      regionId: regionId.value,
+      startDate: startDate.value,
+      endDate: endDate.value,
+      budget: budgetSet.value ? budget.amount.value : null,
+    }
+    const body = JSON.stringify(input)
+    if (!idempotencyKey || body !== lastCreateBody) {
+      idempotencyKey = crypto.randomUUID()
+      lastCreateBody = body
+    }
+    await tripStore.createTrip(input, idempotencyKey)
+    await router.replace({ path: '/done', query: { type: 'trip' } })
+  } catch (cause) {
+    error.value = errorText(cause)
+  } finally {
+    pending.value = false
+  }
 }
 
 function next() {
   if (!validate()) return
-  if (step.value < TOTAL_STEPS) step.value++
-  else create(true)
+  if (step.value < totalSteps.value) step.value++
+  else void submit()
 }
 
 function back() {
@@ -63,16 +153,26 @@ function back() {
   else router.replace('/')
 }
 
-function toggleRegion(r: string) {
-  region.value = region.value === r ? null : r
+function toggleRegion(id: string) {
+  regionId.value = regionId.value === id ? null : id
+}
+
+function onBudgetPress(key: KeypadKey) {
+  if (key !== 'back' || budget.amount.value > 0) budgetSet.value = true
+  budget.press(key)
+}
+
+function markBudgetUndecided() {
+  budgetSet.value = false
+  budget.set(0)
 }
 </script>
 
 <template>
   <FullScreenLayout>
-    <SubPageHeader @back="back">
-      <div class="progress"><div :style="{ width: progress }" /></div>
-      <span class="step-label">{{ step }}/{{ TOTAL_STEPS }}</span>
+    <SubPageHeader :title="editing ? '여행 정보 수정' : undefined" @back="back">
+      <div v-if="!editing || totalSteps > 1" class="progress"><div :style="{ width: progress }" /></div>
+      <span v-if="!editing || totalSteps > 1" class="step-label">{{ step }}/{{ totalSteps }}</span>
     </SubPageHeader>
 
     <div v-if="step === 1" class="body">
@@ -83,23 +183,33 @@ function toggleRegion(r: string) {
       </label>
       <div class="regions">
         <span>대표 지역 (선택)</span>
-        <div class="chips">
+        <div v-if="regions.length" class="chips">
           <ChipButton
-            v-for="r in REGIONS"
-            :key="r"
+            v-for="r in regions"
+            :key="r.id"
             size="lg"
             tone="brand"
             class="region-chip"
-            :selected="region === r"
-            @click="toggleRegion(r)"
+            :selected="regionId === r.id"
+            :disabled="regionsLoading || pending"
+            @click="toggleRegion(r.id)"
           >
-            {{ r }}
+            {{ r.name }}
           </ChipButton>
         </div>
+        <p v-else-if="regionsLoading" class="region-message">지역 목록을 불러오는 중이에요.</p>
+        <p v-else class="region-message" role="alert">
+          지역 선택을 사용할 수 없어요.
+          <button type="button" :disabled="regionsLoading" @click="retryRegions">다시 시도</button>
+        </p>
+        <p v-if="regionsError && regions.length" class="region-message" role="alert">
+          지역 목록을 새로고침하지 못했어요.
+          <button type="button" :disabled="regionsLoading" @click="retryRegions">다시 시도</button>
+        </p>
       </div>
     </div>
 
-    <div v-else-if="step === 2" class="body">
+    <div v-else-if="step === 2 && editableDates" class="body">
       <h2>언제 떠나나요?</h2>
       <div class="dates">
         <label>가는 날<input v-model="startDate" type="date" /></label>
@@ -108,19 +218,32 @@ function toggleRegion(r: string) {
       <div class="nights">{{ nightsText }}</div>
     </div>
 
-    <template v-else>
+    <template v-else-if="!editing">
       <div class="body budget">
         <h2>전체 예산은<br />얼마로 할까요?</h2>
-        <div class="amount" :class="{ empty: budget.amount.value === 0 }">{{ budget.text.value }}</div>
+        <div class="amount" :class="{ empty: !budgetSet }">{{ budgetSet ? budget.text.value : '미정' }}</div>
         <p class="hint">예산 없이도 소비를 기록할 수 있어요.</p>
+        <button type="button" class="undecided" :class="{ selected: !budgetSet }" @click="markBudgetUndecided">
+          예산 미정
+        </button>
       </div>
-      <NumberKeypad class="keypad" @press="budget.press" />
+      <NumberKeypad class="keypad" :disabled="pending" @press="onBudgetPress" />
     </template>
 
     <div class="bottom">
       <p v-if="error" role="alert" class="error">{{ error }}</p>
-      <button type="button" class="primary" @click="next">{{ step === TOTAL_STEPS ? '여행 만들기' : '다음' }}</button>
-      <button v-if="step === TOTAL_STEPS" type="button" class="skip" @click="create(false)">나중에 정할게요</button>
+      <button type="button" class="primary" :disabled="pending || regionsLoading" @click="next">
+        {{ step === totalSteps ? (editing ? '수정 저장' : '여행 만들기') : '다음' }}
+      </button>
+      <button
+        v-if="!editing && step === totalSteps && budgetSet"
+        type="button"
+        class="skip"
+        :disabled="pending"
+        @click="markBudgetUndecided"
+      >
+        나중에 정할게요
+      </button>
     </div>
   </FullScreenLayout>
 </template>
@@ -247,6 +370,32 @@ h2 {
   font-size: 14px;
   color: var(--color-text-faint);
   margin-top: 6px;
+}
+.undecided {
+  align-self: flex-start;
+  min-height: 40px;
+  margin-top: 16px;
+  padding: 0 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.undecided.selected {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-strong);
+}
+.region-message {
+  color: var(--color-danger);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.region-message button {
+  margin-left: 6px;
+  color: var(--color-brand);
+  font-weight: 700;
 }
 .keypad {
   flex: none;

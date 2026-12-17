@@ -4,13 +4,10 @@ import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
-import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import AllocationList from './components/AllocationList.vue'
-import AmountEditSheet from '@/domains/budget/components/AmountEditSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
-import { useBudgetAllocations, type AllocRow } from '@/domains/budget/composables/useBudgetAllocations'
-import { useToast } from '@/shared/composables/useToast'
+import { useBudgetAllocations } from '@/domains/budget/composables/useBudgetAllocations'
 import { formatWon } from '@/shared/utils/format'
 
 const router = useRouter()
@@ -18,49 +15,28 @@ const tripStore = useTripStore()
 const { trip } = storeToRefs(tripStore)
 const { allocated } = useBudgetSummary()
 const { placeRows, commonRows, segments } = useBudgetAllocations()
-const toast = useToast()
+const reopening = ref(false)
+const reopenError = ref<string | null>(null)
 
 const budget = computed(() => trip.value.budget ?? 0)
 const unalloc = computed(() => budget.value - allocated.value)
 
-/* 편집 시트 상태: 전체 예산 또는 항목 하나 */
-type Editing = { kind: 'total' } | { kind: 'row'; row: AllocRow }
-const editing = ref<Editing | null>(null)
-
-function openEdit(target: Editing) {
-  if (trip.value.completed) {
-    toast.show('완료한 여행의 예산은 볼 수만 있어요.')
-    return
-  }
-  editing.value = target
-}
-
-const sheet = computed(() => {
-  const e = editing.value
-  if (!e) return null
-  if (e.kind === 'total') {
-    return {
-      title: '전체 여행 예산',
-      subtitle: trip.value.initialBudget ? `최초 예산 ${formatWon(trip.value.initialBudget)} · 여행 시작 후 고정` : '처음 정한 금액이 최초 예산이 돼요',
-      initial: budget.value,
-    }
-  }
-  return { title: `${e.row.name} 예상 비용`, subtitle: `지금까지 ${formatWon(e.row.spent)} 썼어요`, initial: e.row.plan }
-})
-
-function save(amount: number) {
-  const e = editing.value
-  if (!e) return
-  if (e.kind === 'total') tripStore.setBudget(amount || null)
-  else if (e.row.target.kind === 'place') tripStore.setPlaceBudget(e.row.target.id, amount)
-  else tripStore.setCommonBudget(e.row.target.id, amount)
-  editing.value = null
-  toast.show('저장했어요.')
-}
-
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.replace('/')
+}
+
+async function reopenTrip() {
+  if (reopening.value) return
+  reopening.value = true
+  reopenError.value = null
+  try {
+    await tripStore.setTripCompleted(false)
+  } catch {
+    reopenError.value = '여행을 다시 시작하지 못했어요. 최신 상태를 확인해 주세요.'
+  } finally {
+    reopening.value = false
+  }
 }
 </script>
 
@@ -71,17 +47,18 @@ function goBack() {
     <div class="content no-scrollbar">
       <div v-if="trip.completed" class="notice">
         완료한 여행의 예산은 볼 수만 있어요.
-        <button type="button" @click="tripStore.reopenTrip()">다시 시작</button>
+        <button type="button" :disabled="reopening" @click="reopenTrip">다시 시작</button>
       </div>
+      <p v-else class="notice read-only">예산 배분 변경은 아직 지원하지 않아요.</p>
+      <p v-if="reopenError" class="error" role="alert">{{ reopenError }}</p>
 
-      <button type="button" class="card total" @click="openEdit({ kind: 'total' })">
+      <div class="card total">
         <span class="total-head">
           전체 여행 예산
-          <span class="edit">수정<AppIcon name="chevronRight" :size="15" :stroke-width="2" /></span>
         </span>
-        <b class="total-amount">{{ trip.budget ? formatWon(trip.budget) : '미정' }}</b>
+        <b class="total-amount">{{ trip.budget !== null ? formatWon(trip.budget) : '미정' }}</b>
         <span class="total-sub">
-          최초 예산 {{ trip.initialBudget ? formatWon(trip.initialBudget) : '미정' }} · 여행 시작 후 고정
+          최초 예산 {{ trip.initialBudget !== null ? formatWon(trip.initialBudget) : '미정' }} · 여행 시작 후 고정
         </span>
         <span class="segments">
           <span v-for="g in segments" :key="g.key" :style="{ flex: g.flex, background: g.color }" />
@@ -93,31 +70,24 @@ function goBack() {
             {{ unalloc < 0 ? '초과 배정' : '미배정' }} <b>{{ formatWon(Math.abs(unalloc)) }}</b>
           </span>
         </span>
-      </button>
+      </div>
 
       <AllocationList
         title="장소별 예상 비용"
         :rows="placeRows"
         empty-text="탐색에서 장소를 담으면 여기서 예산을 나눌 수 있어요."
-        @select="openEdit({ kind: 'row', row: $event })"
+        readonly
       />
-      <AllocationList title="여행 공통 비용" :rows="commonRows" @select="openEdit({ kind: 'row', row: $event })" />
+      <AllocationList
+        title="여행 공통 비용"
+        :rows="commonRows"
+        readonly
+      />
 
       <p class="footnote">
-        항목을 누르면 바로 저장돼요. 전체 예산과 배정 합계가 달라도 괜찮아요. 장소별 예상 비용은 실제 이용요금과 별개인
-        나의 계획이에요.
+        전체 예산과 배정 합계가 달라도 괜찮아요. 장소별 예상 비용은 실제 이용요금과 별개인 나의 계획이에요.
       </p>
     </div>
-
-    <AmountEditSheet
-      v-if="sheet"
-      :key="sheet.title"
-      :title="sheet.title"
-      :subtitle="sheet.subtitle"
-      :initial="sheet.initial"
-      @close="editing = null"
-      @save="save"
-    />
   </FullScreenLayout>
 </template>
 
@@ -147,6 +117,9 @@ function goBack() {
   font-weight: 700;
   color: var(--color-brand);
 }
+.notice.read-only {
+  padding: 14px 16px;
+}
 
 .total {
   padding: 20px;
@@ -161,13 +134,6 @@ function goBack() {
   width: 100%;
   font-size: 14px;
   color: var(--color-text-muted);
-}
-.edit {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--color-brand);
-  font-weight: 600;
 }
 .total-amount {
   font-size: 30px;

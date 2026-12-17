@@ -1,6 +1,32 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import DeviceFrame from '@/app/layouts/DeviceFrame.vue'
 import AppToast from '@/shared/components/feedback/AppToast.vue'
+import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useTripStore } from '@/domains/trip/stores/tripStore'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const trips = useTripStore()
+
+const showTripGate = computed(
+  () =>
+    auth.isAuthenticated &&
+    !['login', 'register', 'new-trip', 'account'].includes(String(route.name)) &&
+    (trips.loading || !!trips.loadError),
+)
+
+async function retryTrips() {
+  if (!auth.user) return
+  try {
+    await trips.initialize(auth.user.id, true)
+    if (trips.trips.length === 0) await router.replace({ name: 'new-trip' })
+  } catch {
+    return
+  }
+}
 </script>
 
 <template>
@@ -9,6 +35,61 @@ import AppToast from '@/shared/components/feedback/AppToast.vue'
     <RouterView v-slot="{ Component, route }">
       <component :is="Component" :key="route.matched[0]?.path === '/' ? 'tabs' : route.fullPath" />
     </RouterView>
+    <div v-if="showTripGate" class="trip-gate" role="alert">
+      <template v-if="trips.loadError">
+        <b>여행 정보를 불러오지 못했어요.</b>
+        <p>{{ trips.loadError }}</p>
+        <button type="button" @click="retryTrips">다시 시도</button>
+      </template>
+      <p v-else>여행 정보를 불러오는 중이에요.</p>
+    </div>
+    <p v-else-if="trips.persistenceError" class="storage-warning" role="alert">
+      이 브라우저에 일부 기록을 저장하지 못했어요.
+    </p>
     <AppToast />
   </DeviceFrame>
 </template>
+
+<style scoped>
+.trip-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--color-surface);
+  text-align: center;
+}
+.trip-gate b {
+  font-size: 18px;
+}
+.trip-gate p {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+.trip-gate button {
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: var(--radius-btn);
+  background: var(--color-brand);
+  color: #fff;
+  font-weight: 700;
+}
+.storage-warning {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 99;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: 13px;
+  text-align: center;
+}
+</style>

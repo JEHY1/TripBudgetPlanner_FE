@@ -69,6 +69,16 @@ function deleteExpense() {
 
 <template>
   <FullScreenLayout>
+    <template v-if="trip.completed">
+      <SubPageHeader title="기록 조회" @back="leave" />
+      <div class="read-only">
+        <h2>{{ trip.name }}은(는) 완료된 여행이에요.</h2>
+        <p>완료한 여행의 소비 기록은 조회만 할 수 있어요.</p>
+        <button type="button" @click="router.replace('/history')">내역 보기</button>
+        <button type="button" @click="router.replace('/report')">리포트 보기</button>
+      </div>
+    </template>
+    <template v-else>
     <SubPageHeader :back-icon="step === 1 ? 'close' : 'back'" :back-label="step === 1 ? '닫기' : '뒤로'" @back="onBack">
       <span class="header-text">{{ form.isEdit ? '기록 수정' : '소비 기록' }}</span>
       <button v-if="form.isEdit" type="button" class="delete" @click="confirmDelete = true">삭제</button>
@@ -144,6 +154,7 @@ function deleteExpense() {
         <button type="button" class="secondary" @click="confirmDelete = false">취소</button>
       </template>
     </BottomSheet>
+    </template>
   </FullScreenLayout>
 </template>
 
@@ -248,6 +259,29 @@ h2 {
   border-radius: 16px;
   background: var(--color-bg);
   font-size: 16px;
+  font-weight: 700;
+}
+.read-only {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.read-only h2 {
+  font-size: 20px;
+}
+.read-only p {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+.read-only button {
+  min-height: 48px;
+  border-radius: 14px;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-strong);
   font-weight: 700;
 }
 
