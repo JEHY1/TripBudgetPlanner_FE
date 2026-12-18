@@ -40,7 +40,7 @@ function mockFetch(route: Route) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit = {}) => {
-      const path = new URL(url).pathname.replace(/^\/api\/v1/, '')
+      const path = new URL(url, 'http://localhost').pathname.replace(/^\/api\/v1/, '')
       const call = { method: init.method ?? 'GET', path, body: init.body ? JSON.parse(String(init.body)) : undefined }
       calls.push(call)
       return route(call) ?? problem(500, 'UNEXPECTED')

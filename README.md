@@ -18,6 +18,49 @@ npm test         # 단위 테스트 (vitest)
 
 데스크톱(≥768px)에서는 시안과 같은 360×800 휴대폰 프레임 안에, 모바일에서는 전체 화면으로 보입니다.
 
+## 빌드 값
+
+| 이름 | 로컬 기본값 | 배포 이미지 | 설명 |
+| --- | --- | --- | --- |
+| `VITE_API_BASE_URL` | `http://localhost:8080/api/v1` | `/api/v1` | API 주소. 같은 주소로 제공하면 상대 경로를 쓴다 |
+
+`VITE_`로 시작하는 값은 빌드할 때 공개 JS에 그대로 들어가므로 비밀을 넣지 않습니다.
+
+## 배포 이미지
+
+Caddy 이미지의 `/srv`에 빌드 결과만 넣습니다. Caddyfile은 들어 있지 않으며, 배포할 때 BE 저장소의
+`deploy/Caddyfile`을 `/etc/caddy/Caddyfile`에 마운트합니다.
+
+```bash
+docker buildx build --platform linux/arm64 --load -t tripbudgetplanner-fe:local .
+```
+
+## CI
+
+`.github/workflows/ci.yml`
+
+- Pull request: `npm ci` → `npm run build` → `npm test`를 돌리고, 따로 linux/arm64 이미지를 빌드해 검사합니다. 이미지는 올리지 않습니다.
+- `master` push: 같은 테스트와 이미지 검사를 통과하면 그 이미지를 `ghcr.io/jehy1/tripbudgetplanner-fe:<commit SHA>`로 올립니다.
+  이어서 배포 secrets가 모두 있으면 VM에 배포합니다.
+
+이미지 검사(`.github/scripts/build-image.sh`)는 이미지를 실행하지 않고 플랫폼, `/srv`의 필수 파일, `.env`와 소스가 섞이지 않았는지를 봅니다.
+
+### VM 배포
+
+`deploy` job이 SSH로 VM의 배포 스크립트에 `fe <commit SHA>`를 넘깁니다. 헬스체크와 되돌리기는 VM이 하고, 실패하면 job도 실패합니다.
+VM 준비와 값 만드는 방법은 BE 저장소의 `docs/배포_안내서.md`에 있습니다.
+
+| Actions secret | 필수 |
+| --- | --- |
+| `DEPLOY_SSH_HOST` | 예 |
+| `DEPLOY_SSH_USER` | 예 |
+| `DEPLOY_SSH_PRIVATE_KEY` | 예 |
+| `DEPLOY_SSH_KNOWN_HOSTS` | 예 |
+| `DEPLOY_SSH_PORT` | 아니요(없으면 22) |
+
+필수 값이 하나라도 없으면 실패하지 않고 배포만 건너뜁니다.
+배포는 한 번에 하나만 하고 중간에 취소하지 않으며, 그사이 `master`에 새 커밋이 들어왔으면 오래된 커밋은 배포하지 않습니다.
+
 ## 화면
 
 | 경로 | 화면 |
