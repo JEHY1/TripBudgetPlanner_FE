@@ -45,7 +45,6 @@ jobs:
       - run: bash .github/scripts/build-image.sh tripbudgetplanner-fe:ci
 
   # master: check와 이미지 검사를 통과한 바로 그 이미지를 올린다.
-  # VM 배포는 이 job을 needs로 받는 별도 job으로 추가하고, 비밀값이 없으면 건너뛰게 한다.
   publish:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -71,3 +70,80 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - run: docker push "$IMAGE"
+
+  # 배포 비밀값이 모두 있고 이 커밋이 아직 master의 최신일 때만 배포를 대기열에 넣는다.
+  # 오래된 커밋이 대기열에 들어가면 기다리던 새 커밋의 배포를 밀어내므로 여기서 먼저 거른다.
+  deploy-configured:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      ready: ${{ steps.secrets.outputs.ready == 'true' && steps.head.outputs.latest == 'true' }}
+    steps:
+      - id: secrets
+        name: Check deploy secrets
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          ready=true
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::notice::DEPLOY_$name 비밀값이 없어 배포를 건너뜁니다."
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - id: head
+        name: Check this is the latest master commit
+        if: steps.secrets.outputs.ready == 'true'
+        run: &check-latest |
+          # 공개 저장소라 토큰 없이 읽는다. 조회에 실패하면 배포하지 않고 job이 실패한다.
+          line=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/master)
+          if [ "${line%%[[:space:]]*}" = "$GITHUB_SHA" ]; then
+            echo 'latest=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::master에 더 새로운 커밋이 있어 이 커밋은 배포하지 않습니다.'
+            echo 'latest=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  # VM의 deploy.sh를 부른다. 헬스체크와 되돌리기는 VM이 하고, 실패하면 ssh의 종료 코드로 이 job도 실패한다.
+  deploy:
+    needs: deploy-configured
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.deploy-configured.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40 # VM에서 다른 배포를 최대 15분 기다린다
+    permissions: {}
+    concurrency:
+      # 한 번에 하나만 배포하고, 진행 중인 배포는 취소하지 않는다.
+      group: deploy-fe
+      cancel-in-progress: false
+    steps:
+      # 대기하는 동안 새 커밋이 들어왔을 수 있어 배포 직전에 다시 확인한다.
+      - id: head
+        name: Check this is still the latest master commit
+        run: *check-latest
+      - name: Run deploy.sh over SSH
+        if: steps.head.outputs.latest == 'true'
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          key=$RUNNER_TEMP/deploy_key
+          known_hosts=$RUNNER_TEMP/known_hosts
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
+          # VM의 강제 명령이 마지막 문자열을 인자로만 읽는다.
+          ssh -i "$key" -p "${SSH_PORT:-22}" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
+            "$SSH_USER@$SSH_HOST" "fe $GITHUB_SHA"

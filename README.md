@@ -41,9 +41,25 @@ docker buildx build --platform linux/arm64 --load -t tripbudgetplanner-fe:local 
 
 - Pull request: `npm ci` → `npm run build` → `npm test`를 돌리고, 따로 linux/arm64 이미지를 빌드해 검사합니다. 이미지는 올리지 않습니다.
 - `master` push: 같은 테스트와 이미지 검사를 통과하면 그 이미지를 `ghcr.io/jehy1/tripbudgetplanner-fe:<commit SHA>`로 올립니다.
-  VM 배포는 아직 하지 않습니다.
+  이어서 배포 secrets가 모두 있으면 VM에 배포합니다.
 
 이미지 검사(`.github/scripts/build-image.sh`)는 이미지를 실행하지 않고 플랫폼, `/srv`의 필수 파일, `.env`와 소스가 섞이지 않았는지를 봅니다.
+
+### VM 배포
+
+`deploy` job이 SSH로 VM의 배포 스크립트에 `fe <commit SHA>`를 넘깁니다. 헬스체크와 되돌리기는 VM이 하고, 실패하면 job도 실패합니다.
+VM 준비와 값 만드는 방법은 BE 저장소의 `docs/배포_안내서.md`에 있습니다.
+
+| Actions secret | 필수 |
+| --- | --- |
+| `DEPLOY_SSH_HOST` | 예 |
+| `DEPLOY_SSH_USER` | 예 |
+| `DEPLOY_SSH_PRIVATE_KEY` | 예 |
+| `DEPLOY_SSH_KNOWN_HOSTS` | 예 |
+| `DEPLOY_SSH_PORT` | 아니요(없으면 22) |
+
+필수 값이 하나라도 없으면 실패하지 않고 배포만 건너뜁니다.
+배포는 한 번에 하나만 하고 중간에 취소하지 않으며, 그사이 `master`에 새 커밋이 들어왔으면 오래된 커밋은 배포하지 않습니다.
 
 ## 화면
 
