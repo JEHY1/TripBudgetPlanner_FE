@@ -73,8 +73,10 @@ async function logout() {
   pending.value = true
   try {
     await auth.logout()
-    await router.replace({ name: 'login' })
+    // 화면과 메모리에 남은 이전 사용자의 내용까지 비우도록 앱을 새로 연다.
+    window.location.replace(router.resolve({ name: 'login' }).href)
   } catch {
+    // 서버 세션이 남아 있을 수 있다. 새로 열면 다시 로그인된 상태가 되므로 앱 안에서 이동한다.
     await router.replace({ name: 'login', query: { message: 'logout-unconfirmed' } })
   } finally {
     pending.value = false

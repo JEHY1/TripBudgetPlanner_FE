@@ -38,6 +38,11 @@ export async function sendWithTransportRetry<T>(send: () => Promise<T>, maxAttem
   }
 }
 
+export interface IdempotencyKeySnapshot {
+  key: string
+  body: string
+}
+
 /** 본문이 바뀌면 새 키, 같으면 기존 키를 돌려주는 키 보관함 (사용자 의도 1건 = 키 1개) */
 export function createIdempotencyKeyHolder() {
   let key = ''
@@ -55,6 +60,14 @@ export function createIdempotencyKeyHolder() {
     reset() {
       key = ''
       body = ''
+    },
+    /** 세션 만료로 화면을 떠날 때 키를 함께 보관해, 돌아와 같은 본문을 보내도 한 건만 생기게 한다. */
+    snapshot(): IdempotencyKeySnapshot {
+      return { key, body }
+    },
+    restore(saved: IdempotencyKeySnapshot) {
+      key = saved.key
+      body = saved.body
     },
   }
 }

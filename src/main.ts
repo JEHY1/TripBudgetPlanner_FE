@@ -2,8 +2,9 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from '@/app/App.vue'
 import { router } from '@/app/router'
+import { installPageCacheGuard } from '@/app/pageCacheGuard'
+import { installSessionExpiredHandler } from '@/app/sessionExpiry'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
-import { configureSessionExpiredHandler } from '@/shared/api/client'
 import { clearLegacyPendingReceipts } from '@/domains/receipt/legacyPendingReceipts'
 import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
 import {
@@ -21,15 +22,10 @@ const pinia = createPinia()
 app.use(pinia)
 
 const auth = useAuthStore(pinia)
-configureSessionExpiredHandler((reason) => {
-  const redirect = router.currentRoute.value.fullPath
-  auth.clearSession()
-  if (router.currentRoute.value.name !== 'login' && router.currentRoute.value.name !== 'register') {
-    void router.replace({ name: 'login', query: { redirect, session: reason } })
-  }
-})
+installSessionExpiredHandler(router)
 
 app.use(router).mount('#app')
+installPageCacheGuard(router)
 
 // 웹 푸시: 서비스 워커를 등록하고, 알림 클릭 이동·구독 변경 메시지를 받는다.
 void registerServiceWorker()

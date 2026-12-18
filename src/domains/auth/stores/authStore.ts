@@ -8,15 +8,19 @@ import {
   apiRequest,
   loginRequest,
   registerRequest,
+  renewAccessToken,
   restoreSession,
   setAccessToken,
   type AuthUser,
 } from '@/shared/api/client'
+import { useDraftStore } from './draftStore'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const initialized = ref(false)
   const initializationError = ref<string | null>(null)
+  /** 사용자가 직접 로그아웃하는 중. 이때의 401은 세션 만료로 안내하지 않는다. */
+  const signingOut = ref(false)
   const isAuthenticated = computed(() => user.value !== null)
   let initialization: Promise<boolean> | null = null
 
@@ -39,6 +43,7 @@ export const useAuthStore = defineStore('auth', () => {
           clearSession()
           return false
         }
+        useDraftStore().keepOnlyFor(restoredUser.id)
         user.value = restoredUser
         initializationError.value = null
         // 앱 시작: 권한이 있고 설정이 켜져 있으면 구독을 다시 등록한다(실패는 무시).
@@ -63,6 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
       useTripStore().resetDemo()
       useNotificationStore().reset()
     }
+    useDraftStore().keepOnlyFor(result.user.id)
     setAccessToken(result.accessToken)
     user.value = result.user
     initialized.value = true
@@ -82,27 +88,65 @@ export const useAuthStore = defineStore('auth', () => {
     })
   }
 
+  /** 비밀번호 변경. 성공하면 모든 세션이 폐기되므로(계약 D27) 추가 요청 없이 이 화면의 상태만 비운다. */
   async function changePassword(currentPassword: string, newPassword: string) {
     await apiRequest<void>('/users/me/password', {
       method: 'PATCH',
       body: { currentPassword, newPassword },
     })
+    useDraftStore().clear()
     clearSession()
   }
 
-  /** 로그아웃. 인증이 살아 있을 때 웹 푸시 구독을 먼저 해제하되, 실패해도 로그아웃은 계속한다. */
+  /**
+   * bfcache에서 되살아난 화면의 세션을 서버에 다시 묻는다. 같은 사용자가 아니면 이 화면의 상태를 비운다.
+   * 메모리의 액세스 토큰은 로그아웃 뒤에도 남아 있을 수 있어 refresh 쿠키로 확인한다.
+   */
+  async function revalidate(): Promise<'same' | 'signed-out' | 'changed' | 'unknown'> {
+    const expectedId = user.value?.id
+    try {
+      const restoredUser = await restoreSession()
+      if (restoredUser && restoredUser.id === expectedId) {
+        user.value = restoredUser
+        return 'same'
+      }
+      clearSession()
+      return restoredUser ? 'changed' : 'signed-out'
+    } catch {
+      clearSession()
+      return 'unknown'
+    }
+  }
+
+  function requestLogout() {
+    return apiRequest<void>('/auth/logout', {
+      method: 'POST',
+      headers: { 'X-Refresh-Request': '1' },
+      retryUnauthorized: false,
+    })
+  }
+
+  /**
+   * 로그아웃. 로그아웃하면 액세스 토큰이 바로 거절되므로(계약 D27) 웹 푸시 구독을 먼저 해제하되,
+   * 실패해도 로그아웃은 계속한다.
+   */
   async function logout() {
+    signingOut.value = true
     try {
       if (isAuthenticated.value) {
         await useWebPushStore().teardownForLogout()
-        await apiRequest<void>('/auth/logout', {
-          method: 'POST',
-          headers: { 'X-Refresh-Request': '1' },
-          retryUnauthorized: false,
-        })
+        try {
+          await requestLogout()
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 401) throw error
+          // 액세스 토큰만 만료됐으면 새로 받아 서버 세션까지 끝낸다. 세션이 이미 없으면 로그아웃된 것이다.
+          if (await renewAccessToken()) await requestLogout()
+        }
       }
     } finally {
+      useDraftStore().clear()
       clearSession()
+      signingOut.value = false
     }
   }
 
@@ -111,11 +155,13 @@ export const useAuthStore = defineStore('auth', () => {
     initialized,
     initializationError,
     isAuthenticated,
+    signingOut,
     initialize,
     login,
     register,
     updateNickname,
     changePassword,
+    revalidate,
     logout,
     clearSession,
   }

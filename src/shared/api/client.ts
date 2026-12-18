@@ -284,6 +284,11 @@ export async function apiRequest<T>(
   return (await apiRequestWithMeta<T>(path, options)).data
 }
 
+/** 만료된 액세스 토큰을 새로 받는다. 세션이 이미 끝났으면 null이며, 만료 안내 화면으로 보내지는 않는다. */
+export function renewAccessToken(): Promise<string | null> {
+  return refreshAccessToken(false)
+}
+
 export async function restoreSession(): Promise<AuthUser | null> {
   const token = await refreshAccessToken(false)
   if (!token) return null
