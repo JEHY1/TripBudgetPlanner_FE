@@ -18,6 +18,31 @@ npm test         # 단위 테스트 (vitest)
 
 데스크톱(≥768px)에서는 시안과 같은 360×800 휴대폰 프레임 안에, 모바일에서는 전체 화면으로 보입니다.
 
+## 빌드 값
+
+| 이름 | 로컬 기본값 | 배포 이미지 | 설명 |
+| --- | --- | --- | --- |
+| `VITE_API_BASE_URL` | `http://localhost:8080/api/v1` | `/api/v1` | API 주소. 같은 주소로 제공하면 상대 경로를 쓴다 |
+
+`VITE_`로 시작하는 값은 빌드할 때 공개 JS에 그대로 들어가므로 비밀을 넣지 않습니다.
+
+## 배포 이미지
+
+Caddy 이미지의 `/srv`에 빌드 결과만 넣습니다. Caddyfile은 들어 있지 않으며, 배포할 때 BE 저장소의
+`deploy/Caddyfile`을 `/etc/caddy/Caddyfile`에 마운트합니다.
+
+```bash
+docker buildx build --platform linux/arm64 --load -t tripbudgetplanner-fe:local .
+```
+
+## CI
+
+`.github/workflows/ci.yml`
+
+- Pull request: `npm ci` → `npm run build` → `npm test`
+- `master` push: 같은 검사가 통과하면 `ghcr.io/jehy1/tripbudgetplanner-fe:<commit SHA>`(linux/arm64)를 올립니다.
+  VM 배포는 아직 하지 않습니다.
+
 ## 화면
 
 | 경로 | 화면 |

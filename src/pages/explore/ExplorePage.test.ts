@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string) => {
-      const url = new URL(input)
+      const url = new URL(input, 'http://localhost')
       if (url.pathname.endsWith('/attraction-types')) return json([{ id: '12', code: '12', name: '관광지' }])
       if (!url.pathname.endsWith('/attractions')) return json(regions)
       requests.push(url)

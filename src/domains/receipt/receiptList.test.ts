@@ -29,7 +29,7 @@ describe('listReceipts', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     await listReceipts('7', { status: ['REVIEW_REQUIRED', 'FAILED'], cursor: 'abc', limit: 500 })
-    const url = new URL(String((fetchMock.mock.calls[0] as unknown[])[0]))
+    const url = new URL(String((fetchMock.mock.calls[0] as unknown[])[0]), 'http://localhost')
     expect(url.pathname).toMatch(/\/trips\/7\/receipts$/)
     expect(url.searchParams.getAll('status')).toEqual(['REVIEW_REQUIRED', 'FAILED'])
     expect(url.searchParams.get('cursor')).toBe('abc')

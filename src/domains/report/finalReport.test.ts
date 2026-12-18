@@ -11,7 +11,7 @@ describe('getFinalReport', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     await expect(getFinalReport('3')).resolves.toEqual(report)
-    const url = new URL(String((fetchMock.mock.calls[0] as unknown[])[0]))
+    const url = new URL(String((fetchMock.mock.calls[0] as unknown[])[0]), 'http://localhost')
     expect(url.pathname).toMatch(/\/trips\/3\/reports$/)
     expect(url.searchParams.get('kind')).toBe('final')
   })
