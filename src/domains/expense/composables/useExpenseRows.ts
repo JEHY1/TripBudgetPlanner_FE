@@ -42,17 +42,34 @@ function workspacePlaces() {
   return [...workspace.places, ...workspace.removedPlaces]
 }
 
+/**
+ * 소비 한 줄. 장소 소비는 장소 이름을 제목으로 쓰고 영수증 상호를 덧붙인다.
+ * 장소가 없으면 '기타' 같은 공통 비용 이름 대신 상호를 제목으로 쓴다.
+ */
 export function toExpenseRow(expense: Expense, withDate = true): ExpenseRow {
   const category = EXPENSE_CATEGORIES[expense.category]
-  const metaParts = [withDate ? formatMonthDay(expense.spentOn) : null, category.label, expense.memo || null]
+  const merchant = expense.merchantName || null
+  const merchantAsName = merchant !== null && expense.tripPlaceId === null
+  const metaParts = [
+    withDate ? formatMonthDay(expense.spentOn) : null,
+    merchantAsName ? null : merchant,
+    category.label,
+    expense.memo || null,
+  ]
   return {
     id: expense.id,
-    name: expenseTargetName(expense, expense.placeName ? [] : workspacePlaces()),
+    name: merchantAsName ? merchant : expenseTargetName(expense, expense.placeName ? [] : workspacePlaces()),
     meta: metaParts.filter(Boolean).join(' · '),
     icon: category.icon,
     amount: formatWon(expense.amount),
     raw: expense,
   }
+}
+
+/** 내역 검색: 대상 이름(장소·공통 비용)·영수증 상호·메모에 검색어가 있는지 (서버 `keyword`처럼 대소문자 무시) */
+export function matchesExpenseKeyword(expense: Expense, keyword: string): boolean {
+  const name = expenseTargetName(expense, expense.placeName ? [] : workspacePlaces())
+  return [name, expense.merchantName, expense.memo].some((text) => text?.toLowerCase().includes(keyword.toLowerCase()))
 }
 
 /** 최신순 정렬된 소비 목록 */

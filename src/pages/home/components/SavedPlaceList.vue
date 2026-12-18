@@ -3,6 +3,7 @@ import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import PlaceThumb from '@/domains/place/components/PlaceThumb.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { SavedPlaceView } from '@/domains/place/composables/useSavedPlaces'
+import { formatMonthDay } from '@/shared/utils/date'
 import { formatNumber, toPercentWidth } from '@/shared/utils/format'
 
 defineProps<{ places: SavedPlaceView[]; completed: boolean; canMarkVisited: boolean }>()
@@ -49,16 +50,19 @@ function amountsOf(p: SavedPlaceView) {
               v-if="!completed"
               type="button"
               class="visit"
-              :disabled="!p.visitedOn && !canMarkVisited"
-              :aria-label="p.visitedOn ? '방문 기록 취소' : '방문 완료로 표시'"
-              :aria-pressed="!!p.visitedOn"
+              :disabled="p.visit !== 'visited' && !canMarkVisited"
+              :aria-label="p.visit === 'visited' ? '방문 기록 취소' : '방문 완료로 표시'"
+              :aria-pressed="p.visit === 'visited'"
               @click="emit('toggleVisit', p.id)"
             >
-              <span class="visit-dot" :class="{ on: p.visitedOn }">
+              <span class="visit-dot" :class="{ on: p.visit === 'visited' }">
                 <AppIcon name="check" :size="12" :stroke-width="3" />
               </span>
             </button>
           </div>
+          <span v-if="!completed && p.visit === 'planned' && p.visitedOn" class="planned">
+            {{ formatMonthDay(p.visitedOn) }} 방문 예정
+          </span>
           <span class="amounts ellipsis">{{ amountsOf(p) }}</span>
           <div class="track">
             <div class="bar" :class="{ over: p.over }" :style="{ width: toPercentWidth(p.ratio) }" />
@@ -181,6 +185,11 @@ h2 {
 .name {
   font-size: 14px;
   font-weight: 600;
+}
+.planned {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-brand);
 }
 .amounts {
   font-size: 12px;

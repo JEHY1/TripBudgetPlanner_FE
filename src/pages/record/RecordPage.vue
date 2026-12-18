@@ -7,12 +7,16 @@ import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
+import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
+import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import TargetOptionItem from './components/TargetOptionItem.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import { useRecordForm, type RecordDraft } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
+import { useLeaveConfirm } from '@/shared/composables/useLeaveConfirm'
+import { useStepRoute } from '@/shared/composables/useStepRoute'
 import { useToast } from '@/shared/composables/useToast'
 import { ApiError } from '@/shared/api/client'
 import { deleteReceiptImage, getReceiptImage } from '@/domains/receipt/api'
@@ -36,15 +40,22 @@ const form = useRecordForm({
 })
 const { amountInput } = form
 
-const step = ref<1 | 2>(form.isEdit ? 2 : 1)
+/* 1 = 금액, 2 = 장소·유형·날짜·메모. 새 기록은 금액에서, 수정은 내용에서 시작한다. */
+const steps = useStepRoute({
+  base: form.isEdit ? 2 : 1,
+  last: () => 2,
+  canEnter: (target) => target === 1 || amountInput.amount.value > 0,
+})
+const { step, finishing } = steps
 const step2Ref = ref<HTMLElement | null>(null)
 
-/* 세션이 만료돼도 다시 로그인하면 이어서 쓴다 */
-const draft = useSessionDraft<RecordDraft & { step: 1 | 2 }>(() => ({ ...form.snapshot(), step: step.value }))
-draft.restore((saved) => {
-  form.restore(saved)
-  step.value = saved.step
-})
+const leaving = useLeaveConfirm(() => trip.value.status !== 'COMPLETED' && form.isDirty())
+
+/* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
+const draft = useSessionDraft<RecordDraft>(form.snapshot)
+draft.keepOnReload(form.isDirty)
+draft.restore(form.restore)
+steps.ensureEnterable()
 
 const targetLine = computed(() => (form.selectedPlace.value ? `${form.selectedPlace.value.attraction.name}에서` : trip.value.name))
 
@@ -54,21 +65,24 @@ function leave() {
 }
 
 function onBack() {
-  if (step.value === 2 && !form.isEdit) step.value = 1
+  if (step.value === 2 && !form.isEdit) steps.goTo(1)
+  else if (step.value === 1 && form.isEdit) steps.goTo(2)
   else leave()
 }
 
 async function onSave() {
+  if (finishing.value) return
   const id = await form.save()
   if (!id) {
     await form.revealError(step2Ref.value)
     return
   }
+  leaving.allow()
   if (form.isEdit) {
     toast.show('기록을 수정했어요.')
     leave()
   } else {
-    router.replace({ path: '/done', query: { type: 'record', id } })
+    await steps.finish({ path: '/done', query: { type: 'record', id } })
   }
 }
 
@@ -122,6 +136,7 @@ async function deleteExpense() {
   try {
     await tripStore.deleteExpense(form.editingExpense.id)
     confirmDelete.value = false
+    leaving.allow()
     toast.show('기록을 삭제했어요.')
     leave()
   } catch (failure) {
@@ -155,7 +170,7 @@ async function deleteExpense() {
       </div>
     </template>
     <template v-else>
-    <SubPageHeader :back-icon="step === 1 ? 'close' : 'back'" :back-label="step === 1 ? '닫기' : '뒤로'" @back="onBack">
+    <SubPageHeader :back-icon="step === 1 && !form.isEdit ? 'close' : 'back'" :back-label="step === 1 && !form.isEdit ? '닫기' : '뒤로'" @back="onBack">
       <span class="header-text">{{ form.isEdit ? '기록 수정' : '소비 기록' }}</span>
       <button v-if="form.isEdit" type="button" class="delete" @click="confirmDelete = true">삭제</button>
     </SubPageHeader>
@@ -175,14 +190,14 @@ async function deleteExpense() {
       </div>
       <NumberKeypad class="keypad" @press="amountInput.press" />
       <div class="bottom">
-        <button type="button" class="primary" :disabled="amountInput.amount.value === 0" @click="step = 2">다음</button>
+        <button type="button" class="primary" :disabled="amountInput.amount.value === 0" @click="steps.goTo(2)">다음</button>
       </div>
     </template>
 
     <!-- STEP 2. 장소 · 유형 · 날짜 · 메모 -->
     <template v-else>
       <div ref="step2Ref" class="step2 no-scrollbar">
-        <button type="button" class="amount-summary" data-field="amount" @click="step = 1">
+        <button type="button" class="amount-summary" data-field="amount" @click="steps.goTo(1)">
           <b>{{ amountInput.text.value }}</b><span>금액 수정</span>
         </button>
 
@@ -215,6 +230,11 @@ async function deleteExpense() {
           </div>
         </div>
 
+        <div v-if="form.editingExpense?.merchantName" class="merchant">
+          <h3>영수증 상호</h3>
+          <p>{{ form.editingExpense.merchantName }}</p>
+        </div>
+
         <div class="fields">
           <label>
             날짜
@@ -242,8 +262,8 @@ async function deleteExpense() {
       </div>
       <div class="bottom bordered">
         <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
-        <button type="button" class="primary" :disabled="form.pending.value" @click="onSave">
-          {{ form.pending.value ? '저장 중…' : form.isEdit ? '수정 완료' : '기록하기' }}
+        <button type="button" class="primary" :disabled="form.pending.value || finishing" @click="onSave">
+          {{ form.pending.value || finishing ? '저장 중…' : form.isEdit ? '수정 완료' : '기록하기' }}
         </button>
       </div>
     </template>
@@ -272,12 +292,16 @@ async function deleteExpense() {
       </template>
     </BottomSheet>
 
-    <BottomSheet v-if="confirmDelete" title="이 기록을 삭제할까요?" subtitle="삭제한 기록은 되돌릴 수 없어요." @close="confirmDelete = false">
-      <template #footer>
-        <button type="button" class="primary danger" :disabled="deleting" @click="deleteExpense">삭제하기</button>
-        <button type="button" class="secondary" @click="confirmDelete = false">취소</button>
-      </template>
-    </BottomSheet>
+    <ConfirmSheet
+      v-if="confirmDelete"
+      title="이 기록을 삭제할까요?"
+      subtitle="삭제한 기록은 되돌릴 수 없어요."
+      confirm-label="삭제하기"
+      :pending="deleting"
+      @confirm="deleteExpense"
+      @close="confirmDelete = false"
+    />
+    <LeaveConfirmSheet v-if="leaving.asking.value" @leave="leaving.confirmLeave" @stay="leaving.stay" />
     </template>
   </FullScreenLayout>
 </template>
@@ -394,11 +418,6 @@ h2 {
 .primary:disabled {
   opacity: 0.35;
 }
-.primary.danger {
-  background: var(--color-danger);
-  height: 52px;
-  font-size: 16px;
-}
 .secondary {
   width: 100%;
   height: 52px;
@@ -460,6 +479,16 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.merchant {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.merchant p {
+  font-size: 16px;
+  color: var(--color-text-sub);
+  overflow-wrap: anywhere;
 }
 h3 {
   font-size: 15px;

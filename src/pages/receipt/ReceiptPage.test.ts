@@ -11,6 +11,8 @@ import { button, createTestRouter, json, mountPages, settle, type, usePinia } fr
 const USER = { id: 'user-a', loginId: 'a', nickname: 'A' }
 const router = createTestRouter({ receipt: ReceiptPage })
 let receipt: Record<string, unknown>
+let cancelled: string[]
+let cancelReply: () => Response
 let page: Awaited<ReturnType<typeof mountPages>>
 
 function openTrip() {
@@ -33,6 +35,8 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = () => undefined
   URL.createObjectURL = () => 'blob:receipt-image'
   URL.revokeObjectURL = () => undefined
+  cancelled = []
+  cancelReply = () => new Response(null, { status: 204 })
   receipt = {
     id: 'r-1',
     tripId: 't-1',
@@ -47,7 +51,11 @@ beforeEach(async () => {
   }
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        cancelled.push(url)
+        return cancelReply()
+      }
       if (url.endsWith('/auth/refresh') || url.endsWith('/confirm')) return json({ code: 'UNAUTHORIZED' }, 401)
       if (url.endsWith('/auth/login')) return json({ accessToken: 'new', tokenType: 'Bearer', expiresIn: 900, user: USER })
       if (url.endsWith('/image')) return new Response('image-bytes')
@@ -112,5 +120,35 @@ describe('영수증 확인 화면', () => {
     expect(page.root.textContent).toContain('지금은 자동 읽기를 쓸 수 없어요')
     expect(page.root.textContent).not.toContain('흐리거나')
     expect(page.root.querySelector('button.primary')?.textContent).toContain('직접 기록하기')
+  })
+
+  it.each(['REVIEW_REQUIRED', 'FAILED'])('영수증 취소는 확인을 받은 뒤에만 실행한다 (%s)', async (status) => {
+    receipt = { ...receipt, status }
+    page = await mountPages(router, '/receipt?id=r-1')
+    button(page.root, '영수증 취소').click()
+    await settle()
+    expect(page.overlay.textContent).toContain('취소한 영수증은 되돌릴 수 없어요.')
+    button(page.overlay, '돌아가기').click()
+    await settle()
+    expect(cancelled).toEqual([])
+    expect(page.overlay.textContent).toBe('')
+
+    button(page.root, '영수증 취소').click()
+    await settle()
+    button(page.overlay, '영수증 취소하기').click()
+    await settle()
+    expect(cancelled).toHaveLength(1)
+    expect(router.currentRoute.value.name).toBe('home')
+  })
+
+  it('취소에 실패하면 화면에 남는다', async () => {
+    cancelReply = () => json({ code: 'INTERNAL' }, 500)
+    page = await mountPages(router, '/receipt?id=r-1')
+    button(page.root, '영수증 취소').click()
+    await settle()
+    button(page.overlay, '영수증 취소하기').click()
+    await settle()
+    expect(router.currentRoute.value.name).toBe('receipt')
+    expect(input('amount').value).toBe('5000')
   })
 })

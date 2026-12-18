@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import type { Attraction, SavedPlace } from '../types'
 import { isOverBudget } from '@/domains/budget/overBudget'
+import { visitReferenceDate, visitStateOf, type VisitState } from '../visit'
 
 export interface SavedPlaceView extends SavedPlace {
   attraction: Attraction
@@ -10,6 +11,8 @@ export interface SavedPlaceView extends SavedPlace {
   /** 예상 비용 대비 사용 비율 */
   ratio: number
   over: boolean
+  /** 방문 예정 / 방문함 (`visitStateOf`) */
+  visit: VisitState
 }
 
 /** 담은 장소는 저장 시점 스냅샷(name/address/imageUrl)으로 표시한다. */
@@ -44,6 +47,7 @@ export function useSavedPlaces() {
         spent,
         ratio,
         over: isOverBudget(spent, place.plannedCost),
+        visit: visitStateOf(place.visitedOn, visitReferenceDate(current.value.trip)),
       }
     }),
   )

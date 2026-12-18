@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import type { SavedPlace } from '@/domains/place/types'
+import { visitStateOf } from '@/domains/place/visit'
 import type { Expense } from '@/domains/expense/types'
 import {
   createExpense as createExpenseRequest,
@@ -135,13 +136,14 @@ function isLegacyExpense(value: Expense | LegacyExpense): value is LegacyExpense
 
 function migrateExpense(tripId: string, value: Expense | LegacyExpense): Expense {
   // 이 기기에 저장된 옛 소비에는 `placeName`이 없다. 이름은 화면에서 장소 목록으로 보완한다.
-  if (!isLegacyExpense(value)) return { ...value, placeName: value.placeName ?? null }
+  if (!isLegacyExpense(value)) return { ...value, placeName: value.placeName ?? null, merchantName: value.merchantName ?? null }
   const createdAt = new Date(Number.isFinite(value.createdAt) ? value.createdAt : 0).toISOString()
   return {
     id: value.id,
     tripId,
     tripPlaceId: value.attractionId ? `${LEGACY_PLACE_REF_PREFIX}${value.attractionId}` : null,
     placeName: null,
+    merchantName: null,
     receiptId: null,
     category: value.category,
     amount: value.amount,
@@ -211,12 +213,15 @@ const EXPENSE_CATEGORY_CODES = ['admission', 'food', 'cafe', 'shopping', 'transp
 function validateExpense(dto: Expense): Expense {
   // 백엔드 V6 이전 응답에는 `placeName`이 없을 수 있다. 없으면 null로 맞추고 이름은 장소 목록으로 보완한다.
   if (dto && dto.placeName === undefined) dto = { ...dto, placeName: null }
+  // `merchantName`을 아직 보내지 않는 백엔드와도 그대로 동작한다.
+  if (dto && dto.merchantName === undefined) dto = { ...dto, merchantName: null }
   const valid =
     !!dto &&
     typeof dto.id === 'string' &&
     typeof dto.tripId === 'string' &&
     (dto.tripPlaceId === null || typeof dto.tripPlaceId === 'string') &&
     (dto.placeName === null || typeof dto.placeName === 'string') &&
+    (dto.merchantName === null || typeof dto.merchantName === 'string') &&
     (dto.receiptId === null || typeof dto.receiptId === 'string') &&
     EXPENSE_CATEGORY_CODES.includes(dto.category) &&
     Number.isSafeInteger(dto.amount) &&
@@ -933,9 +938,10 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
-  async function toggleVisited(placeId: string, date: string) {
+  /** 방문 표시를 켜고 끈다. 방문 예정(`today`보다 뒤)인 장소는 오늘 방문한 것으로 바꾼다. */
+  async function toggleVisited(placeId: string, today: string) {
     const place = current.value.places.find((item) => item.id === placeId)
-    if (place) await setVisited(place.id, place.visitedOn ? null : date)
+    if (place) await setVisited(place.id, visitStateOf(place.visitedOn, today) === 'visited' ? null : today)
   }
 
   function workspaceIndex(tripId: string) {

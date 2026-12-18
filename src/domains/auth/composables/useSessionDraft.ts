@@ -1,6 +1,7 @@
 import { onScopeDispose } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/shared/composables/useToast'
+import { useAuthStore } from '../stores/authStore'
 import { useDraftStore } from '../stores/draftStore'
 
 /**
@@ -10,6 +11,7 @@ import { useDraftStore } from '../stores/draftStore'
  */
 export function useSessionDraft<T>(snapshot: () => T | null) {
   const path = useRoute().fullPath
+  const router = useRouter()
   const drafts = useDraftStore()
   const toast = useToast()
   onScopeDispose(drafts.register(snapshot))
@@ -21,5 +23,18 @@ export function useSessionDraft<T>(snapshot: () => T | null) {
     toast.show('작성하던 내용을 불러왔어요.')
   }
 
-  return { restore }
+  /**
+   * 새로고침하거나 앱 밖으로 나갈 때도 작성 중 내용을 보관한다. 화면이 bfcache에서 그대로
+   * 되살아나면 쓸 일이 없어 `pageCacheGuard`가 지운다.
+   */
+  function keepOnReload(isDirty: () => boolean) {
+    const onPageHide = () => {
+      const userId = useAuthStore().user?.id
+      if (userId && isDirty()) drafts.capture(userId, router.currentRoute.value.fullPath)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    onScopeDispose(() => window.removeEventListener('pagehide', onPageHide))
+  }
+
+  return { restore, keepOnReload }
 }

@@ -137,10 +137,10 @@ export function useReportCharts(summary: Ref<ReportSummaryDto | null>) {
     }))
   })
 
-  /* ---------- 방문한 장소 ---------- */
+  /* ---------- 방문한 장소 (아직 오지 않은 방문 예정일은 뺀다) ---------- */
   const visited = computed(() =>
     places.value
-      .filter((p) => p.visitedOn)
+      .filter((p) => p.visit === 'visited')
       .map((p) => ({
         id: p.id,
         attractionId: p.attractionId,

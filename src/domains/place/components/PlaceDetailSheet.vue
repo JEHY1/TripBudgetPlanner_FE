@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
+import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import PlaceThumb from './PlaceThumb.vue'
@@ -12,6 +13,7 @@ import { formatWon } from '@/shared/utils/format'
 import { MAX_AMOUNT } from '@/shared/composables/useAmountInput'
 import { getAttraction } from '@/domains/trip/api'
 import { toAttraction } from '../mappers'
+import { visitReferenceDate, visitStateOf } from '../visit'
 import type { Attraction } from '../types'
 import { ApiError } from '@/shared/api/client'
 import { useAttractionCatalogStore } from '../stores/attractionCatalogStore'
@@ -193,7 +195,13 @@ async function saveVisit() {
   error.value = null
   try {
     await tripStore.setVisited(saved.value.id, date)
-    toast.show(date ? '방문일을 저장했어요.' : '방문 기록을 지웠어요.')
+    toast.show(
+      !date
+        ? '방문일을 지웠어요.'
+        : visitStateOf(date, visitReferenceDate(tripStore.trip)) === 'planned'
+          ? '방문 예정일을 저장했어요.'
+          : '방문일을 저장했어요.',
+    )
   } catch (cause) {
     error.value =
       cause instanceof ApiError && cause.code === 'VISIT_DATE_OUTSIDE_TRIP'
@@ -202,6 +210,41 @@ async function saveVisit() {
   } finally {
     mutating.value = false
   }
+}
+
+/* ---------- 여행에서 빼기 (확인 뒤 실행) ---------- */
+
+const confirmingRemove = ref(false)
+const canRemove = computed(() => !!saved.value && tripStore.trip.status !== 'COMPLETED')
+
+/**
+ * 장소 빼기는 소프트 삭제다: 소비는 장소 이름과 함께 남고, 예상 비용·방문일은 같은 장소를
+ * 다시 담으면 돌아온다(openapi `DELETE /places/{id}`, `POST /places`의 복원).
+ */
+const keptExpenseText = computed(() => {
+  const keeps = '지워지지 않아요. 내역과 쓴 돈 합계, 리포트에 장소 이름으로 그대로 남아요.'
+  if (tripStore.current.expensesError) return `이 장소에 기록한 소비가 있다면 ${keeps}`
+  const count = tripStore.current.expenses.filter((item) => item.tripPlaceId === saved.value?.id).length
+  return count > 0 ? `이 장소에 기록한 소비 ${count}건(${formatWon(saved.value?.spent ?? 0)})은 ${keeps}` : null
+})
+const removedPlanText = computed(() => {
+  const items = [
+    saved.value && saved.value.plannedCost !== null ? '예상 비용' : null,
+    saved.value?.visitedOn ? '방문일' : null,
+  ].filter(Boolean)
+  return items.length
+    ? `저장한 ${items.join('과 ')}도 함께 빠져요. 같은 장소를 다시 담으면 돌아와요.`
+    : null
+})
+
+function askRemove() {
+  error.value = null
+  confirmingRemove.value = true
+}
+
+function cancelRemove() {
+  error.value = null
+  confirmingRemove.value = false
 }
 
 async function removeFromTrip() {
@@ -223,7 +266,21 @@ async function removeFromTrip() {
 </script>
 
 <template>
+  <ConfirmSheet
+    v-if="confirmingRemove && saved && canRemove"
+    title="내 여행에서 뺄까요?"
+    :subtitle="`‘${saved.name}’이(가) 담은 장소와 예산 배정에서 사라져요.`"
+    confirm-label="여행에서 빼기"
+    :pending="mutating"
+    :error="error"
+    @confirm="removeFromTrip"
+    @close="cancelRemove"
+  >
+    <p v-if="keptExpenseText">{{ keptExpenseText }}</p>
+    <p v-if="removedPlanText">{{ removedPlanText }}</p>
+  </ConfirmSheet>
   <BottomSheet
+    v-else
     :title="displayedAttraction?.name ?? '장소 정보'"
     :subtitle="displayedAttraction ? `${displayedAttraction.type ?? '관광지'} · ${saved ? '내 여행에 담긴 장소' : '관광지 정보'}` : ''"
     @close="emit('close')"
@@ -294,7 +351,7 @@ async function removeFromTrip() {
           이곳에서 쓴 돈 기록
         </button>
         <label class="visit-date">
-          방문일
+          <span>방문일<em v-if="saved.visit === 'planned'"> · 방문 예정</em></span>
           <input
             v-model="visitedOn"
             type="date"
@@ -310,7 +367,7 @@ async function removeFromTrip() {
           type="button"
           class="btn text"
           :disabled="mutating"
-          @click="removeFromTrip"
+          @click="askRemove"
         >
           내 여행에서 빼기
         </button>
@@ -394,6 +451,11 @@ async function removeFromTrip() {
   padding: 2px 4px 8px;
   color: var(--color-text-muted);
   font-size: 13px;
+}
+.visit-date em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--color-brand);
 }
 .visit-date input {
   height: 48px;

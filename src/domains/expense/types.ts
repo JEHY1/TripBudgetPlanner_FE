@@ -14,6 +14,8 @@ export interface Expense {
    * 백엔드 V6 이전 응답이나 이 기기에만 남은 옛 소비에는 없을 수 있어 읽을 때 null로 맞춘다.
    */
   placeName: string | null
+  /** 영수증에서 확인한 상호(읽기 전용). 영수증 없이 만든 소비와 이 필드가 없는 응답은 null로 맞춘다. */
+  merchantName: string | null
   receiptId: string | null
   category: ExpenseCategory
   amount: number

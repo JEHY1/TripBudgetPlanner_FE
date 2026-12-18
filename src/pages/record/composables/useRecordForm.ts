@@ -20,7 +20,7 @@ export type RecordTarget = { kind: 'place'; id: string } | { kind: 'common'; id:
 /** 저장 오류가 가리키는 입력 항목 */
 export type RecordField = 'amount' | 'target' | 'category' | 'date' | 'memo'
 
-/** 세션 만료 때 보관하는 작성 내용 */
+/** 세션이 만료되거나 새로고침할 때 보관하는 작성 내용 */
 export interface RecordDraft {
   amount: number
   target: RecordTarget | null
@@ -256,15 +256,24 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     return failure.status === 0 || failure.status >= 500 || failure.status === 429 || failure.code === 'IDEMPOTENCY_IN_PROGRESS'
   }
 
-  function snapshot(): RecordDraft {
+  function inputs() {
     return {
       amount: amountInput.amount.value,
       target: target.value,
       category: category.value,
       date: date.value,
       memo: memo.value,
-      idempotency: idempotency.snapshot(),
     }
+  }
+  const untouched = JSON.stringify(inputs())
+
+  /** 처음 화면에서 바뀐 입력이 있는지 */
+  function isDirty() {
+    return JSON.stringify(inputs()) !== untouched
+  }
+
+  function snapshot(): RecordDraft {
+    return { ...inputs(), idempotency: idempotency.snapshot() }
   }
 
   /** 보관한 작성 내용을 되돌린다. 그 사이 여행에서 빠진 장소는 고르지 않은 상태로 둔다. */
@@ -298,6 +307,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     revealError: reveal,
     pending,
     save,
+    isDirty,
     snapshot,
     restore,
   }
