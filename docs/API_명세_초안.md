@@ -47,7 +47,7 @@ RFC 9457 Problem Details 형식에 맞춘다. 내부 스택 트레이스나 비�
 - `409`: 중복·상태 충돌 (예: `TRIP_COMPLETED`, `LOGIN_ID_ALREADY_EXISTS`, `IDEMPOTENCY_*`)
 - `412`: `If-Match` 버전 불일치 (`VERSION_CONFLICT`). `If-Match` 형식 오류는 `400 INVALID_IF_MATCH`
 - `428`: `If-Match` 누락 (`PRECONDITION_REQUIRED`)
-- `413`: 업로드 용량 초과 (`FILE_TOO_LARGE`)
+- `413`: 업로드 용량 초과 (`FILE_TOO_LARGE`) 또는 사진 해상도 초과 (`IMAGE_DIMENSIONS_TOO_LARGE`)
 - `415`: 지원하지 않는 파일 형식 (`UNSUPPORTED_MEDIA_TYPE`)
 - `429`: 로그인/외부 호출 제한
 - `5xx`: 서버 오류. 재시도 가능 여부를 `code`로 구분
@@ -225,7 +225,7 @@ MVP 알림 채널은 인앱이다. 웹 푸시는 구독·동의 및 구독 저�
 | GET | `/trips/{tripId}/receipts/{receiptId}/image` | 권한 확인 후 비공개 이미지 stream |
 | DELETE | `/trips/{tripId}/receipts/{receiptId}/image` | 확인된 소비를 유지하고 원본 이미지만 삭제 |
 
-업로드는 `multipart/form-data`의 `file` 필드로 받는다. JPEG/PNG/WebP, 최대 10 MiB이며 용량 초과는 `413 FILE_TOO_LARGE`, 형식 불가는 `415 UNSUPPORTED_MEDIA_TYPE`, 파일 시그니처·디코딩 실패는 `400 INVALID_IMAGE`다. 응답 `202 Accepted`와 `Location` 예시:
+업로드는 `multipart/form-data`의 `file` 필드로 받는다. JPEG/PNG/WebP, 최대 10 MiB, 가로 x 세로 최대 40,000,000화소(한 변 65,535픽셀 이하)이며 용량 초과는 `413 FILE_TOO_LARGE`, 해상도 초과는 `413 IMAGE_DIMENSIONS_TOO_LARGE`, 형식 불가는 `415 UNSUPPORTED_MEDIA_TYPE`, 파일 시그니처·디코딩 실패와 크기를 읽을 수 없는 WebP는 `400 INVALID_IMAGE`다. 응답 `202 Accepted`와 `Location` 예시:
 
 ```json
 {

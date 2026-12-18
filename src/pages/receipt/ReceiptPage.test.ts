@@ -13,6 +13,8 @@ const router = createTestRouter({ receipt: ReceiptPage })
 let receipt: Record<string, unknown>
 let cancelled: string[]
 let cancelReply: () => Response
+let uploadReply: () => Response
+let uploadKeys: (string | null)[]
 let page: Awaited<ReturnType<typeof mountPages>>
 
 function openTrip() {
@@ -37,6 +39,7 @@ beforeEach(async () => {
   URL.revokeObjectURL = () => undefined
   cancelled = []
   cancelReply = () => new Response(null, { status: 204 })
+  uploadKeys = []
   receipt = {
     id: 'r-1',
     tripId: 't-1',
@@ -55,6 +58,10 @@ beforeEach(async () => {
       if (init?.method === 'DELETE') {
         cancelled.push(url)
         return cancelReply()
+      }
+      if (init?.method === 'POST' && url.endsWith('/receipts')) {
+        uploadKeys.push(new Headers(init.headers).get('Idempotency-Key'))
+        return uploadReply()
       }
       if (url.endsWith('/auth/refresh') || url.endsWith('/confirm')) return json({ code: 'UNAUTHORIZED' }, 401)
       if (url.endsWith('/auth/login')) return json({ accessToken: 'new', tokenType: 'Bearer', expiresIn: 900, user: USER })
@@ -150,5 +157,47 @@ describe('영수증 확인 화면', () => {
     await settle()
     expect(router.currentRoute.value.name).toBe('receipt')
     expect(input('amount').value).toBe('5000')
+  })
+})
+
+describe('영수증 업로드 거절', () => {
+  const RESOLUTION_MESSAGE = '사진 해상도가 너무 커요. 4,000만 화소 이하로 줄이거나 다른 사진을 골라 주세요.'
+  const photo = new File(['photo'], 'receipt.jpg', { type: 'image/jpeg', lastModified: 1 })
+
+  async function upload(file: File) {
+    const picker = page.root.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(picker, 'files', { value: [file], configurable: true })
+    picker.dispatchEvent(new Event('change'))
+    await settle()
+  }
+  const alertText = () => page.root.querySelector('[role="alert"]')?.textContent
+
+  it('해상도 초과는 이유를 알려 주고, 자동으로 다시 보내거나 재시도를 권하지 않는다', async () => {
+    uploadReply = () => json({ code: 'IMAGE_DIMENSIONS_TOO_LARGE' }, 413)
+    page = await mountPages(router, '/receipt')
+    await upload(photo)
+    // 재시도를 기다리는 중이면 안내가 아직 나오지 않는다.
+    expect(alertText()).toBe(RESOLUTION_MESSAGE)
+    expect(uploadKeys).toHaveLength(1)
+    const uploadButtons = [...page.root.querySelectorAll('button')].filter((el) => !el.closest('.unsettled'))
+    expect(uploadButtons.some((el) => el.textContent?.includes('다시'))).toBe(false)
+  })
+
+  it('같은 413이어도 용량 초과는 용량 안내를 보여 준다', async () => {
+    uploadReply = () => json({ code: 'FILE_TOO_LARGE' }, 413)
+    page = await mountPages(router, '/receipt')
+    await upload(photo)
+    expect(alertText()).toBe('10MB 이하 이미지로 다시 골라 주세요.')
+  })
+
+  it('해상도 초과로 거절된 뒤의 업로드는 같은 사진이어도 새 멱등 키를 쓴다', async () => {
+    uploadReply = () => json({ code: 'IMAGE_DIMENSIONS_TOO_LARGE' }, 413)
+    page = await mountPages(router, '/receipt')
+    await upload(photo)
+    await upload(photo)
+    expect(uploadKeys).toHaveLength(2)
+    expect(uploadKeys[0]).toBeTruthy()
+    expect(uploadKeys[1]).toBeTruthy()
+    expect(uploadKeys[1]).not.toBe(uploadKeys[0])
   })
 })
