@@ -1,73 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import AttractionCard from './components/AttractionCard.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
-import { useAttractionCatalogStore } from '@/domains/place/stores/attractionCatalogStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { searchAttractions } from '@/domains/trip/api'
-import { toAttraction } from '@/domains/place/mappers'
-import { ApiError } from '@/shared/api/client'
-import type { Attraction } from '@/domains/place/types'
+import { shortRegionName } from '@/domains/place/regionName'
+import { useAttractionSearch } from './composables/useAttractionSearch'
 
 const router = useRouter()
 const tripStore = useTripStore()
 const { trip, regions, regionsLoading, regionsError, attractionTypes, attractionTypesError } = storeToRefs(tripStore)
 const { savedIds } = useSavedPlaces()
-const catalog = useAttractionCatalogStore()
 
 const query = ref('')
 const regionId = ref('')
 const filterTypeId = ref('')
-const attractions = ref<Attraction[]>([])
-const searching = ref(false)
-const searchError = ref<string | null>(null)
-let searchSequence = 0
-
-const results = computed(() => {
-  const q = query.value.trim()
-  // 상세·담기에서 404(비활성, D14)를 받은 관광지는 목록을 새로 받기 전에도 빼 둔다.
-  return attractions.value.filter(
-    (a) => !catalog.isUnavailable(a.id) && (!q || a.name.includes(q) || (a.description ?? '').includes(q)),
-  )
-})
-
-async function loadAttractions() {
-  const sequence = ++searchSequence
-  if (!regionId.value) {
-    attractions.value = []
-    searching.value = false
-    searchError.value = null
-    return
-  }
-  searching.value = true
-  searchError.value = null
-  const catalogRevision = catalog.revision
-  try {
-    const response = await searchAttractions({
-      regionId: regionId.value,
-      typeId: filterTypeId.value || undefined,
-      keyword: query.value.trim() || undefined,
-    })
-    if (sequence === searchSequence) {
-      attractions.value = response.map((dto) => toAttraction(dto, regions.value, attractionTypes.value))
-      // 404 표시 뒤에 시작한 검색 결과만 '다시 제공됨'의 근거로 쓴다.
-      if (catalogRevision === catalog.revision) catalog.syncWithResults(attractions.value.map((a) => a.id))
-    }
-  } catch (cause) {
-    if (sequence !== searchSequence) return
-    searchError.value =
-      cause instanceof ApiError && cause.status === 401
-        ? '로그인이 만료됐어요. 다시 로그인한 뒤 검색해 주세요.'
-        : '관광지 목록을 불러오지 못했어요.'
-  } finally {
-    if (sequence === searchSequence) searching.value = false
-  }
-}
 
 onMounted(async () => {
   await Promise.allSettled([tripStore.loadRegions(), tripStore.loadAttractionTypes()])
@@ -85,9 +36,23 @@ watch(
   { immediate: true },
 )
 
-watch([regionId, query, filterTypeId], () => void loadAttractions())
-// 비활성 관광지(D14) 404를 받으면 목록을 새로 불러온다.
-watch(() => catalog.revision, () => void loadAttractions())
+// 위에서 지역을 정한 뒤에 만들어야 첫 진입의 지역으로 바로 목록을 부른다.
+const { results, total, hasMore, searching, searchError, loadingMore, loadMoreError, search, loadMore } =
+  useAttractionSearch(regionId, filterTypeId, query)
+
+/* 선택한 지역 탭이 줄 가운데에 보이게 한다. 세로 스크롤은 건드리지 않는다. */
+const regionBar = ref<HTMLElement | null>(null)
+watch(
+  [regionId, regions, regionBar],
+  () => {
+    const bar = regionBar.value
+    const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!bar || !tab) return
+    const offset = tab.getBoundingClientRect().left - bar.getBoundingClientRect().left
+    bar.scrollLeft += offset - (bar.clientWidth - tab.offsetWidth) / 2
+  },
+  { flush: 'post' },
+)
 
 function retryAttractionTypes() {
   void tripStore.loadAttractionTypes(true).catch(() => undefined)
@@ -119,7 +84,7 @@ async function retryRegions() {
       </label>
     </div>
 
-    <div v-if="regions.length" class="regions" role="tablist" aria-label="지역">
+    <div v-if="regions.length" ref="regionBar" class="regions" role="tablist" aria-label="지역">
       <button
         v-for="r in regions"
         :key="r.id"
@@ -131,7 +96,7 @@ async function retryRegions() {
         :disabled="regionsLoading"
         @click="regionId = r.id"
       >
-        {{ r.name }}
+        {{ shortRegionName(r.name) }}
       </button>
     </div>
     <p v-if="regionsError && regions.length" class="status error" role="alert">
@@ -171,13 +136,13 @@ async function retryRegions() {
 
     <div class="list">
       <div class="list-head">
-        <span class="count">{{ results.length }}곳</span>
+        <span v-if="total !== null" class="count">{{ total.toLocaleString('ko-KR') }}곳</span>
         <TourApiAttribution v-if="results.length" />
       </div>
       <p v-if="searching" class="status">관광지를 찾고 있어요.</p>
       <p v-if="searchError" class="status error" role="alert">
         {{ searchError }}
-        <button type="button" @click="loadAttractions">다시 시도</button>
+        <button type="button" @click="search">다시 시도</button>
       </p>
       <AttractionCard
         v-for="a in results"
@@ -188,7 +153,15 @@ async function retryRegions() {
         @detail="openDetail(a.id)"
         @add="openDetail(a.id)"
       />
-      <div v-if="!searching && !searchError && results.length === 0" class="empty">
+      <p v-if="loadMoreError" class="status error" role="alert">{{ loadMoreError }}</p>
+      <button v-if="hasMore" type="button" class="more" :disabled="loadingMore" @click="loadMore">
+        {{
+          loadingMore
+            ? '불러오는 중이에요…'
+            : `더 보기 (${results.length.toLocaleString('ko-KR')} / ${(total ?? 0).toLocaleString('ko-KR')})`
+        }}
+      </button>
+      <div v-if="total === 0" class="empty">
         <b>찾는 장소가 보이지 않나요?</b>
         <p>검색어나 필터를 바꿔 보세요.</p>
       </div>
@@ -260,8 +233,18 @@ h1 {
   gap: 4px;
   padding: 0 16px;
   border-bottom: 1px solid var(--color-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+/* 마우스만 쓰는 PC에서는 가로로 밀 수단이 필요하므로 스크롤바를 보여 준다. */
+@media (hover: hover) and (pointer: fine) {
+  .regions {
+    scrollbar-width: thin;
+  }
 }
 .region {
+  flex: none;
+  white-space: nowrap;
   min-height: 48px;
   padding: 0 12px;
   font-size: 16px;
@@ -296,6 +279,17 @@ h1 {
 .count {
   font-size: 13px;
   color: var(--color-text-faint);
+}
+.more {
+  min-height: 48px;
+  border-radius: var(--radius-btn);
+  background: var(--color-surface);
+  color: var(--color-brand);
+  font-size: 15px;
+  font-weight: 700;
+}
+.more:disabled {
+  opacity: 0.6;
 }
 .empty {
   padding: 40px 16px;

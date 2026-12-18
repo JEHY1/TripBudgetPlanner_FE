@@ -72,6 +72,20 @@ select:focus {
   white-space: nowrap;
 }
 
+/* 뒤로 가기로 되살아난 화면: 세션을 확인할 때까지 이전 화면을 가린다(pageCacheGuard.ts) */
+.session-check #app {
+  visibility: hidden;
+}
+.session-check body::after {
+  content: '로그인 상태를 확인하고 있어요.';
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
 /* 공통 카드 */
 .card {
   background: var(--color-surface);

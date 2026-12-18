@@ -46,6 +46,14 @@ export interface AttractionDto {
   imageUrl: string | null
 }
 
+/** 계약 `AttractionPage` */
+export interface AttractionPageDto {
+  items: AttractionDto[]
+  /** 조건에 맞는 전체 수 */
+  totalElements: number
+  totalPages: number
+}
+
 /** 장소 쓰기 결과. `tripVersion`은 응답 `ETag`의 trip version(없으면 null) */
 export interface TripPlaceWriteResult<T> {
   place: T
@@ -230,17 +238,27 @@ export async function removeTripPlace(
   return { tripVersion: version }
 }
 
+/** 관광지 목록 한 페이지(`name ASC, id ASC`). 한 번에 100곳까지 준다. */
 export async function searchAttractions(input: {
   regionId: string
   typeId?: string
   keyword?: string
-}): Promise<AttractionDto[]> {
-  const query = new URLSearchParams({ regionId: input.regionId, page: '0', size: '100' })
+  /** 0부터 */
+  page?: number
+}): Promise<AttractionPageDto> {
+  const query = new URLSearchParams({ regionId: input.regionId, page: String(input.page ?? 0), size: '100' })
   if (input.typeId) query.set('typeId', input.typeId)
   if (input.keyword) query.set('keyword', input.keyword)
-  return itemsOf(
-    await apiRequest<AttractionDto[] | PageResponse<AttractionDto>>(`/attractions?${query.toString()}`),
-  )
+  const response = await apiRequest<AttractionPageDto>(`/attractions?${query.toString()}`)
+  if (
+    !response ||
+    !Array.isArray(response.items) ||
+    !Number.isSafeInteger(response.totalElements) ||
+    !Number.isSafeInteger(response.totalPages)
+  ) {
+    throw new Error('INVALID_API_RESPONSE')
+  }
+  return response
 }
 
 /** 관광지 API는 인증 필수(D2): Bearer와 401 refresh 흐름을 그대로 쓴다. */

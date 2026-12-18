@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
@@ -11,10 +11,24 @@ import { useAmountInput } from '@/shared/composables/useAmountInput'
 import type { IconName } from '@/shared/components/icon/icons'
 import { formatWon } from '@/shared/utils/format'
 import { ApiError } from '@/shared/api/client'
-import { createIdempotencyKeyHolder } from '@/shared/api/idempotency'
+import { createIdempotencyKeyHolder, type IdempotencyKeySnapshot } from '@/shared/api/idempotency'
+import { useFieldError } from '@/shared/composables/useFieldError'
 import type { ExpenseCreateInput, ExpenseUpdateInput } from '@/domains/expense/api'
 
 export type RecordTarget = { kind: 'place'; id: string } | { kind: 'common'; id: CommonCostKey }
+
+/** 저장 오류가 가리키는 입력 항목 */
+export type RecordField = 'amount' | 'target' | 'category' | 'date' | 'memo'
+
+/** 세션 만료 때 보관하는 작성 내용 */
+export interface RecordDraft {
+  amount: number
+  target: RecordTarget | null
+  category: ExpenseCategory
+  date: string
+  memo: string
+  idempotency: IdempotencyKeySnapshot
+}
 
 export interface TargetOption {
   key: string
@@ -111,18 +125,24 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   })
 
   const outOfRange = computed(() => !tripDates.value.includes(date.value))
-  const error = ref<string | null>(null)
+  const { message: error, field: errorField, set: setError, clear: clearError, resolve, reveal } = useFieldError<RecordField>()
+  // 문제 항목을 고치면 안내를 바로 지운다. 저장 실패 처리에서 장소를 비우는 것은 고친 것이 아니다.
+  watch(amountInput.amount, () => resolve('amount'), { flush: 'sync' })
+  watch(target, (next) => next && resolve('target'), { flush: 'sync' })
+  watch(category, () => resolve('category'), { flush: 'sync' })
+  watch(date, () => resolve('date'), { flush: 'sync' })
+  watch(memo, () => resolve('memo'), { flush: 'sync' })
   const pending = ref(false)
   /** 사용자 제출 1건 = 키 1개. 같은 본문 재제출(결과 불확실)에만 같은 키를 다시 쓴다. */
   const idempotency = createIdempotencyKeyHolder()
 
   function validate(): boolean {
-    if (current.value.trip.status === 'COMPLETED') error.value = '완료한 여행의 소비 기록은 조회만 할 수 있어요.'
-    else if (amountInput.amount.value <= 0) error.value = '금액을 입력해 주세요.'
-    else if (!target.value) error.value = '어디에 썼는지 골라 주세요.'
-    else if (!date.value) error.value = '날짜를 골라 주세요.'
-    else if (date.value > today) error.value = '미래 날짜에는 기록할 수 없어요.'
-    else error.value = null
+    clearError()
+    if (current.value.trip.status === 'COMPLETED') setError('완료한 여행의 소비 기록은 조회만 할 수 있어요.')
+    else if (amountInput.amount.value <= 0) setError('금액을 입력해 주세요.', 'amount')
+    else if (!target.value) setError('어디에 썼는지 골라 주세요.', 'target')
+    else if (!date.value) setError('날짜를 골라 주세요.', 'date')
+    else if (date.value > today) setError('미래 날짜에는 기록할 수 없어요.', 'date')
     return error.value === null
   }
 
@@ -156,6 +176,24 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     category: '소비 유형을 다시 골라 주세요.',
     tripPlaceId: '어디에 썼는지 다시 골라 주세요.',
     memo: '메모는 500자까지 쓸 수 있어요.',
+  }
+
+  const FIELD_OF_REQUEST: Record<string, RecordField> = {
+    amount: 'amount',
+    spentOn: 'date',
+    category: 'category',
+    tripPlaceId: 'target',
+    memo: 'memo',
+  }
+
+  /** 서버 오류가 특정 입력 항목 때문이면 그 항목 */
+  function fieldFor(failure: unknown): RecordField | null {
+    if (!(failure instanceof ApiError)) return null
+    if (failure.code === 'EXPENSE_DATE_IN_FUTURE') return 'date'
+    if (failure.code === 'INVALID_TRIP_PLACE') return 'target'
+    if (failure.code !== 'VALIDATION_ERROR') return null
+    const field = Object.keys(failure.fieldErrors()).find((key) => key in FIELD_OF_REQUEST)
+    return field ? FIELD_OF_REQUEST[field] : null
   }
 
   /** 오류 `code`별 안내. 결과가 불확실한 오류만 같은 키를 남겨 재제출을 안전하게 한다. */
@@ -207,7 +245,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     } catch (failure) {
       // 결과가 불확실하면 키를 남겨 같은 본문 재제출이 같은 결과를 받게 한다.
       if (!(failure instanceof ApiError) || !isUncertain(failure)) idempotency.reset()
-      error.value = messageFor(failure)
+      setError(messageFor(failure), fieldFor(failure))
       return null
     } finally {
       pending.value = false
@@ -216,6 +254,28 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   function isUncertain(failure: ApiError) {
     return failure.status === 0 || failure.status >= 500 || failure.status === 429 || failure.code === 'IDEMPOTENCY_IN_PROGRESS'
+  }
+
+  function snapshot(): RecordDraft {
+    return {
+      amount: amountInput.amount.value,
+      target: target.value,
+      category: category.value,
+      date: date.value,
+      memo: memo.value,
+      idempotency: idempotency.snapshot(),
+    }
+  }
+
+  /** 보관한 작성 내용을 되돌린다. 그 사이 여행에서 빠진 장소는 고르지 않은 상태로 둔다. */
+  function restore(draft: RecordDraft) {
+    amountInput.set(draft.amount)
+    const placeId = draft.target?.kind === 'place' ? draft.target.id : null
+    target.value = placeId && !places.value.some((place) => place.id === placeId) ? null : draft.target
+    category.value = draft.category
+    date.value = draft.date
+    memo.value = draft.memo
+    idempotency.restore(draft.idempotency)
   }
 
   return {
@@ -234,7 +294,11 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     hint,
     outOfRange,
     error,
+    errorField,
+    revealError: reveal,
     pending,
     save,
+    snapshot,
+    restore,
   }
 }

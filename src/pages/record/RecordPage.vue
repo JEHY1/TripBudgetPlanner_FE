@@ -9,9 +9,10 @@ import ChipButton from '@/shared/components/form/ChipButton.vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import TargetOptionItem from './components/TargetOptionItem.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
-import { useRecordForm } from './composables/useRecordForm'
+import { useRecordForm, type RecordDraft } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
 import { useToast } from '@/shared/composables/useToast'
 import { ApiError } from '@/shared/api/client'
 import { deleteReceiptImage, getReceiptImage } from '@/domains/receipt/api'
@@ -36,6 +37,14 @@ const form = useRecordForm({
 const { amountInput } = form
 
 const step = ref<1 | 2>(form.isEdit ? 2 : 1)
+const step2Ref = ref<HTMLElement | null>(null)
+
+/* 세션이 만료돼도 다시 로그인하면 이어서 쓴다 */
+const draft = useSessionDraft<RecordDraft & { step: 1 | 2 }>(() => ({ ...form.snapshot(), step: step.value }))
+draft.restore((saved) => {
+  form.restore(saved)
+  step.value = saved.step
+})
 
 const targetLine = computed(() => (form.selectedPlace.value ? `${form.selectedPlace.value.attraction.name}에서` : trip.value.name))
 
@@ -51,7 +60,10 @@ function onBack() {
 
 async function onSave() {
   const id = await form.save()
-  if (!id) return
+  if (!id) {
+    await form.revealError(step2Ref.value)
+    return
+  }
   if (form.isEdit) {
     toast.show('기록을 수정했어요.')
     leave()
@@ -169,12 +181,12 @@ async function deleteExpense() {
 
     <!-- STEP 2. 장소 · 유형 · 날짜 · 메모 -->
     <template v-else>
-      <div class="step2 no-scrollbar">
-        <button type="button" class="amount-summary" @click="step = 1">
+      <div ref="step2Ref" class="step2 no-scrollbar">
+        <button type="button" class="amount-summary" data-field="amount" @click="step = 1">
           <b>{{ amountInput.text.value }}</b><span>금액 수정</span>
         </button>
 
-        <div class="group">
+        <div class="group" :class="{ invalid: form.errorField.value === 'target' }" data-field="target">
           <h3>어디에 썼나요?</h3>
           <TargetOptionItem
             v-for="t in form.targetOptions.value"
@@ -187,7 +199,7 @@ async function deleteExpense() {
           <TourApiAttribution v-if="form.targetOptions.value.some((t) => t.img)" class="attribution" />
         </div>
 
-        <div class="group">
+        <div class="group" :class="{ invalid: form.errorField.value === 'category' }" data-field="category">
           <h3>소비 유형</h3>
           <div class="cats">
             <ChipButton
@@ -204,14 +216,32 @@ async function deleteExpense() {
         </div>
 
         <div class="fields">
-          <label>날짜<input v-model="form.date.value" type="date" :max="form.today" /></label>
-          <label>메모<input v-model="form.memo.value" maxlength="500" placeholder="기억하고 싶은 내용 (선택)" /></label>
+          <label>
+            날짜
+            <input
+              v-model="form.date.value"
+              type="date"
+              :max="form.today"
+              data-field="date"
+              :aria-invalid="form.errorField.value === 'date'"
+            />
+          </label>
+          <label>
+            메모
+            <input
+              v-model="form.memo.value"
+              maxlength="500"
+              placeholder="기억하고 싶은 내용 (선택)"
+              data-field="memo"
+              :aria-invalid="form.errorField.value === 'memo'"
+            />
+          </label>
         </div>
         <button v-if="form.editingExpense?.receiptId" type="button" class="receipt-entry" @click="openReceipt">영수증 보기</button>
         <p v-if="form.outOfRange.value" class="note">여행 기간 외 소비로 전체 결산에 포함돼요.</p>
-        <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
       </div>
       <div class="bottom bordered">
+        <p v-if="form.error.value" role="alert" class="error">{{ form.error.value }}</p>
         <button type="button" class="primary" :disabled="form.pending.value" @click="onSave">
           {{ form.pending.value ? '저장 중…' : form.isEdit ? '수정 완료' : '기록하기' }}
         </button>
@@ -478,6 +508,20 @@ h3 {
   background: var(--color-danger-soft);
   border-radius: 12px;
   padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.invalid h3 {
+  color: var(--color-danger);
+}
+.fields input[aria-invalid='true'] {
+  outline: 2px solid var(--color-danger);
+}
+[data-field] {
+  scroll-margin-top: 8px;
+}
+/* 입력칸 위의 이름까지 보이게 한다 */
+.fields [data-field] {
+  scroll-margin-top: 40px;
 }
 .attribution {
   padding: 4px 12px 0;

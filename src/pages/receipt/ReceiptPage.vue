@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
@@ -28,6 +28,9 @@ import {
 } from '@/domains/receipt/api'
 import { ApiError } from '@/shared/api/client'
 import { createIdempotencyKeyHolder, isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
+import { ocrFailureGuide } from '@/domains/receipt/ocrFailure'
+import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
+import { useFieldError } from '@/shared/composables/useFieldError'
 import { useToast } from '@/shared/composables/useToast'
 import { formatMonthDay, seoulISODate, todaySeoulISO } from '@/shared/utils/date'
 import { formatWon } from '@/shared/utils/format'
@@ -46,7 +49,10 @@ const today = todaySeoulISO()
 type Phase = 'pick' | 'uploading' | 'processing' | 'failed' | 'review' | 'closed' | 'loadError'
 const phase = ref<Phase>('pick')
 const receipt = ref<ReceiptDto | null>(null)
-const error = ref<string | null>(null)
+/** 확인 화면에서 저장 오류가 가리키는 입력 항목 */
+type ReviewField = 'amount' | 'date' | 'merchantName' | 'target' | 'category' | 'memo'
+const { message: error, field: errorField, set: setError, clear: clearError, resolve, reveal } = useFieldError<ReviewField>()
+const reviewRef = ref<HTMLElement | null>(null)
 const busy = ref(false)
 const imageUrl = ref<string | null>(null)
 const imageExpired = ref(false)
@@ -62,6 +68,43 @@ const merchantName = ref('')
 const memo = ref('')
 const category = ref<ExpenseCategory>('food')
 const target = ref<RecordTarget | null>(null)
+
+// 문제 항목을 고치면 안내를 바로 지운다. 저장 실패 처리에서 장소를 비우는 것은 고친 것이 아니다.
+watch(amountText, () => resolve('amount'), { flush: 'sync' })
+watch(spentOn, () => resolve('date'), { flush: 'sync' })
+watch(merchantName, () => resolve('merchantName'), { flush: 'sync' })
+watch(memo, () => resolve('memo'), { flush: 'sync' })
+watch(category, () => resolve('category'), { flush: 'sync' })
+watch(target, (next) => next && resolve('target'), { flush: 'sync' })
+
+/* 세션이 만료돼도 다시 로그인하면 확인하던 값을 이어서 쓴다. 영수증 이미지는 남기지 않고 서버에서 다시 받는다. */
+const draft = useSessionDraft(() =>
+  phase.value === 'review'
+    ? {
+        amountText: amountText.value,
+        spentOn: spentOn.value,
+        merchantName: merchantName.value,
+        memo: memo.value,
+        category: category.value,
+        target: target.value,
+        idempotency: confirmKeys.snapshot(),
+      }
+    : null,
+)
+
+/** 보관한 확인 값을 되돌린다. 그 사이 여행에서 빠진 장소는 고르지 않은 상태로 둔다. */
+function restoreReview() {
+  draft.restore((saved) => {
+    amountText.value = saved.amountText
+    spentOn.value = saved.spentOn
+    merchantName.value = saved.merchantName
+    memo.value = saved.memo
+    category.value = saved.category
+    const placeId = saved.target?.kind === 'place' ? saved.target.id : null
+    target.value = placeId && !places.value.some((place) => place.id === placeId) ? null : saved.target
+    confirmKeys.restore(saved.idempotency)
+  })
+}
 
 const tripId = computed(() => trip.value.id)
 
@@ -186,6 +229,7 @@ function applyReceipt(next: ReceiptDto) {
   }
   if (next.status === 'REVIEW_REQUIRED') {
     fillReview(next)
+    restoreReview()
     phase.value = 'review'
     void loadImage(next.id)
     return
@@ -320,14 +364,36 @@ const CONFIRM_MESSAGES: Record<string, string> = {
   IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 내용으로 처리된 적이 있어요. 내역을 확인해 주세요.',
 }
 
+const FIELD_OF_REQUEST: Record<string, ReviewField> = {
+  amount: 'amount',
+  spentOn: 'date',
+  merchantName: 'merchantName',
+  tripPlaceId: 'target',
+  category: 'category',
+  memo: 'memo',
+}
+
+/** 서버 오류가 특정 입력 항목 때문이면 그 항목 */
+function confirmErrorField(failure: unknown): ReviewField | null {
+  if (!(failure instanceof ApiError)) return null
+  if (failure.code === 'EXPENSE_DATE_IN_FUTURE') return 'date'
+  if (failure.code === 'INVALID_TRIP_PLACE') return 'target'
+  if (failure.code !== 'VALIDATION_ERROR') return null
+  const field = Object.keys(failure.fieldErrors()).find((key) => key in FIELD_OF_REQUEST)
+  return field ? FIELD_OF_REQUEST[field] : null
+}
+
 async function confirm() {
   const current = receipt.value
   if (!current || busy.value) return
-  if (amount.value <= 0 || !Number.isSafeInteger(amount.value)) error.value = '원화 금액을 입력해 주세요.'
-  else if (!target.value) error.value = '어디에 썼는지 골라 주세요.'
-  else if (!spentOn.value || spentOn.value > today) error.value = '오늘까지의 날짜를 골라 주세요.'
-  else error.value = null
-  if (error.value || !target.value) return
+  clearError()
+  if (amount.value <= 0 || !Number.isSafeInteger(amount.value)) setError('원화 금액을 입력해 주세요.', 'amount')
+  else if (!target.value) setError('어디에 썼는지 골라 주세요.', 'target')
+  else if (!spentOn.value || spentOn.value > today) setError('오늘까지의 날짜를 골라 주세요.', 'date')
+  if (error.value || !target.value) {
+    await reveal(reviewRef.value)
+    return
+  }
 
   const body: ReceiptConfirmInput = {
     amount: amount.value,
@@ -358,11 +424,14 @@ async function confirm() {
       target.value = null
       void tripStore.refreshCurrent().catch(() => undefined)
     }
-    error.value =
+    setError(
       (code && CONFIRM_MESSAGES[code]) ||
-      (isUncertainResult(failure)
-        ? '연결이 불안정해 결과를 확인하지 못했어요. 다시 누르면 같은 기록으로 안전하게 다시 보내요.'
-        : '기록하지 못했어요. 다시 시도해 주세요.')
+        (isUncertainResult(failure)
+          ? '연결이 불안정해 결과를 확인하지 못했어요. 다시 누르면 같은 기록으로 안전하게 다시 보내요.'
+          : '기록하지 못했어요. 다시 시도해 주세요.'),
+      confirmErrorField(failure),
+    )
+    await reveal(reviewRef.value)
   } finally {
     busy.value = false
   }
@@ -392,6 +461,18 @@ onBeforeUnmount(() => {
   pollAbort?.abort()
   if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
 })
+
+/** 서버가 읽기에 실패한 이유별 안내. 상태 확인만 실패했으면 null */
+const failureGuide = computed(() =>
+  receipt.value?.status === 'FAILED' ? ocrFailureGuide(receipt.value.ocrErrorCode) : null,
+)
+
+const FAILURE_ACTIONS = {
+  manual: { label: '직접 기록하기', run: manualEntry },
+  retry: { label: '다시 시도', run: retryOcr },
+  reupload: { label: '사진 다시 올리기', run: () => void router.replace('/receipt') },
+}
+const failureActions = computed(() => failureGuide.value?.actions ?? (['manual'] as const))
 
 const closedText = computed(() => {
   switch (receipt.value?.status) {
@@ -464,16 +545,25 @@ const closedText = computed(() => {
 
     <!-- 3. 실패 -->
     <div v-else-if="phase === 'failed'" class="center">
-      <h2>영수증을 읽지 못했어요</h2>
-      <p>{{ error ?? '사진이 흐리거나 영수증이 잘렸을 수 있어요.' }}</p>
-      <button v-if="receipt?.status === 'FAILED'" type="button" class="primary" :disabled="busy" @click="retryOcr">다시 시도</button>
-      <button type="button" class="secondary" @click="manualEntry">직접 기록하기</button>
+      <!-- 상태 확인이나 재시도 요청이 실패했으면 그 이유(error)를 먼저 보여 준다. -->
+      <h2>{{ (!error && failureGuide?.title) || '영수증을 읽지 못했어요' }}</h2>
+      <p>{{ error ?? failureGuide?.text }}</p>
+      <button
+        v-for="(action, index) in failureActions"
+        :key="action"
+        type="button"
+        :class="index === 0 ? 'primary' : 'secondary'"
+        :disabled="busy"
+        @click="FAILURE_ACTIONS[action].run"
+      >
+        {{ FAILURE_ACTIONS[action].label }}
+      </button>
       <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
     </div>
 
     <!-- 4. 검토 -->
     <template v-else-if="phase === 'review'">
-      <div class="review no-scrollbar">
+      <div ref="reviewRef" class="review no-scrollbar">
         <img v-if="imageUrl" :src="imageUrl" alt="올린 영수증" class="receipt-image" />
         <p v-else-if="imageExpired" class="note">영수증 이미지는 보관 기간이 지나 삭제됐어요.</p>
 
@@ -487,19 +577,40 @@ const closedText = computed(() => {
         <div class="fields">
           <label>
             <span>금액(원) <em v-if="lowConfidence('totalAmount')">확인 필요</em></span>
-            <input v-model="amountText" inputmode="numeric" placeholder="0" :class="{ low: lowConfidence('totalAmount') }" />
+            <input
+              v-model="amountText"
+              inputmode="numeric"
+              placeholder="0"
+              :class="{ low: lowConfidence('totalAmount') }"
+              data-field="amount"
+              :aria-invalid="errorField === 'amount'"
+            />
           </label>
           <label>
             <span>날짜 <em v-if="lowConfidence('transactionDate')">확인 필요</em></span>
-            <input v-model="spentOn" type="date" :max="today" :class="{ low: lowConfidence('transactionDate') }" />
+            <input
+              v-model="spentOn"
+              type="date"
+              :max="today"
+              :class="{ low: lowConfidence('transactionDate') }"
+              data-field="date"
+              :aria-invalid="errorField === 'date'"
+            />
           </label>
           <label>
             <span>상호 <em v-if="lowConfidence('merchantName')">확인 필요</em></span>
-            <input v-model="merchantName" maxlength="200" placeholder="상호 (선택)" :class="{ low: lowConfidence('merchantName') }" />
+            <input
+              v-model="merchantName"
+              maxlength="200"
+              placeholder="상호 (선택)"
+              :class="{ low: lowConfidence('merchantName') }"
+              data-field="merchantName"
+              :aria-invalid="errorField === 'merchantName'"
+            />
           </label>
         </div>
 
-        <div class="group">
+        <div class="group" :class="{ invalid: errorField === 'target' }" data-field="target">
           <h3>어디에 썼나요?</h3>
           <TargetOptionItem
             v-for="t in targetOptions"
@@ -512,7 +623,7 @@ const closedText = computed(() => {
           <TourApiAttribution v-if="targetOptions.some((t) => t.img)" class="attribution" />
         </div>
 
-        <div class="group">
+        <div class="group" :class="{ invalid: errorField === 'category' }" data-field="category">
           <h3>소비 유형</h3>
           <div class="cats">
             <ChipButton v-for="c in CATEGORY_ORDER" :key="c" tone="brand" :selected="category === c" @click="category = c">
@@ -522,11 +633,20 @@ const closedText = computed(() => {
         </div>
 
         <div class="fields">
-          <label>메모<input v-model="memo" maxlength="500" placeholder="기억하고 싶은 내용 (선택)" /></label>
+          <label>
+            메모
+            <input
+              v-model="memo"
+              maxlength="500"
+              placeholder="기억하고 싶은 내용 (선택)"
+              data-field="memo"
+              :aria-invalid="errorField === 'memo'"
+            />
+          </label>
         </div>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>
       <div class="bottom">
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? '기록 중…' : '이 내용으로 기록하기' }}</button>
         <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
       </div>
@@ -696,6 +816,19 @@ const closedText = computed(() => {
 }
 .fields input.low {
   outline: 2px solid var(--color-warn);
+}
+.fields input[aria-invalid='true'] {
+  outline: 2px solid var(--color-danger);
+}
+.invalid h3 {
+  color: var(--color-danger);
+}
+[data-field] {
+  scroll-margin-top: 8px;
+}
+/* 입력칸 위의 이름까지 보이게 한다 */
+.fields [data-field] {
+  scroll-margin-top: 40px;
 }
 .group {
   display: flex;

@@ -10,6 +10,7 @@ import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
 import { diffDays, todaySeoulISO } from '@/shared/utils/date'
 import { ApiError } from '@/shared/api/client'
+import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
 import type { KeypadKey } from '@/shared/components/form/NumberKeypad.vue'
 
 const route = useRoute()
@@ -33,6 +34,30 @@ const pending = ref(false)
 const { regions, regionsLoading, regionsError } = storeToRefs(tripStore)
 let lastCreateBody = ''
 let idempotencyKey = ''
+
+/* 세션이 만료돼도 다시 로그인하면 이어서 쓴다 */
+const draft = useSessionDraft(() => ({
+  step: step.value,
+  name: name.value,
+  regionId: regionId.value,
+  startDate: startDate.value,
+  endDate: endDate.value,
+  budget: budget.amount.value,
+  budgetSet: budgetSet.value,
+  lastCreateBody,
+  idempotencyKey,
+}))
+draft.restore((saved) => {
+  step.value = saved.step
+  name.value = saved.name
+  regionId.value = saved.regionId
+  startDate.value = saved.startDate
+  endDate.value = saved.endDate
+  budget.set(saved.budget)
+  budgetSet.value = saved.budgetSet
+  lastCreateBody = saved.lastCreateBody
+  idempotencyKey = saved.idempotencyKey
+})
 
 watch(
   () => editingTrip.value.status === 'COMPLETED',
