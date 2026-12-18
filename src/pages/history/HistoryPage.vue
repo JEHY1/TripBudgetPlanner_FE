@@ -7,7 +7,7 @@ import { listAllReceipts, UNSETTLED_RECEIPT_STATUSES, type ReceiptDto } from '@/
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
-import { useExpenseRows, toExpenseRow } from '@/domains/expense/composables/useExpenseRows'
+import { matchesExpenseKeyword, useExpenseRows, toExpenseRow } from '@/domains/expense/composables/useExpenseRows'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
@@ -82,9 +82,7 @@ const filtered = computed(() => {
   const q = keyword.value.trim()
   return sorted.value.filter((e) => {
     if (category.value !== 'all' && e.category !== category.value) return false
-    if (!q) return true
-    const row = toExpenseRow(e)
-    return row.name.includes(q) || e.memo.includes(q)
+    return !q || matchesExpenseKeyword(e, q)
   })
 })
 
@@ -140,7 +138,7 @@ const summary = computed(() => {
     <div class="search-wrap">
       <label class="search">
         <AppIcon name="search" :size="18" class="search-icon" />
-        <input v-model="keyword" type="search" placeholder="장소·메모 검색" aria-label="소비 내역 검색" />
+        <input v-model="keyword" type="search" placeholder="장소·상호·메모 검색" aria-label="소비 내역 검색" />
       </label>
     </div>
 

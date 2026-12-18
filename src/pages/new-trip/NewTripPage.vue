@@ -6,8 +6,11 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
+import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
+import { useLeaveConfirm } from '@/shared/composables/useLeaveConfirm'
+import { useStepRoute } from '@/shared/composables/useStepRoute'
 import { diffDays, todaySeoulISO } from '@/shared/utils/date'
 import { ApiError } from '@/shared/api/client'
 import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
@@ -22,7 +25,6 @@ const editingTrip = computed(() => tripStore.trip)
 // 일정은 시작 뒤에도 바꿀 수 있다(D4). 수정은 이름·지역 → 기간 2단계.
 const totalSteps = computed(() => (editing.value ? 2 : 3))
 
-const step = ref(1)
 const name = ref(editing.value ? editingTrip.value.name : '')
 const regionId = ref<string | null>(editing.value ? editingTrip.value.regionId : null)
 const startDate = ref(editing.value ? editingTrip.value.startDate : todaySeoulISO())
@@ -35,20 +37,36 @@ const { regions, regionsLoading, regionsError } = storeToRefs(tripStore)
 let lastCreateBody = ''
 let idempotencyKey = ''
 
-/* 세션이 만료돼도 다시 로그인하면 이어서 쓴다 */
-const draft = useSessionDraft(() => ({
-  step: step.value,
+const datesValid = () => !!startDate.value && !!endDate.value && endDate.value >= startDate.value
+const steps = useStepRoute({
+  base: 1,
+  last: () => totalSteps.value,
+  canEnter: (target) => (target < 2 || !!name.value.trim()) && (target < 3 || datesValid()),
+  onBlocked: () => void validate(),
+})
+const { step, finishing } = steps
+// 이전 단계의 오류 문구를 다음 화면에 남기지 않는다.
+watch(step, () => (error.value = null))
+
+const inputs = () => ({
   name: name.value,
   regionId: regionId.value,
   startDate: startDate.value,
   endDate: endDate.value,
   budget: budget.amount.value,
   budgetSet: budgetSet.value,
-  lastCreateBody,
-  idempotencyKey,
-}))
+})
+const untouched = JSON.stringify(inputs())
+const isDirty = () => JSON.stringify(inputs()) !== untouched
+/** 여행이 하나도 없으면 다른 화면으로 가도 라우터가 이 화면으로 돌려보내 내용이 그대로 남는다. */
+const staysHere = (name: unknown) =>
+  tripStore.initialized && tripStore.trips.length === 0 && name !== 'account' && name !== 'notifications'
+const leaving = useLeaveConfirm((to) => isDirty() && !staysHere(to.name))
+
+/* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
+const draft = useSessionDraft(() => ({ ...inputs(), lastCreateBody, idempotencyKey }))
+draft.keepOnReload(isDirty)
 draft.restore((saved) => {
-  step.value = saved.step
   name.value = saved.name
   regionId.value = saved.regionId
   startDate.value = saved.startDate
@@ -58,11 +76,14 @@ draft.restore((saved) => {
   lastCreateBody = saved.lastCreateBody
   idempotencyKey = saved.idempotencyKey
 })
+steps.ensureEnterable()
 
 watch(
   () => editingTrip.value.status === 'COMPLETED',
   (completed) => {
-    if (editing.value && completed) void router.replace('/')
+    if (!editing.value || !completed) return
+    leaving.allow()
+    void router.replace('/')
   },
 )
 
@@ -102,7 +123,7 @@ async function retryRegions() {
 function validate(): boolean {
   error.value = null
   if (step.value === 1 && !name.value.trim()) error.value = '여행 이름을 입력해 주세요.'
-  if (step.value === 2 && (!startDate.value || !endDate.value || endDate.value < startDate.value)) {
+  if (step.value === 2 && !datesValid()) {
     error.value = '여행 기간을 다시 확인해 주세요.'
   }
   if (editing.value && step.value === 2 && !error.value) {
@@ -172,7 +193,7 @@ function errorText(cause: unknown) {
 }
 
 async function submit() {
-  if (pending.value || !validate()) return
+  if (pending.value || finishing.value || !validate()) return
   pending.value = true
   error.value = null
   try {
@@ -183,7 +204,8 @@ async function submit() {
         startDate: startDate.value,
         endDate: endDate.value,
       })
-      await router.replace('/')
+      leaving.allow()
+      await steps.finish('/')
       return
     }
 
@@ -200,7 +222,8 @@ async function submit() {
       lastCreateBody = body
     }
     await tripStore.createTrip(input, idempotencyKey)
-    await router.replace({ path: '/done', query: { type: 'trip' } })
+    leaving.allow()
+    await steps.finish({ path: '/done', query: { type: 'trip' } })
   } catch (cause) {
     error.value = errorText(cause)
   } finally {
@@ -210,13 +233,12 @@ async function submit() {
 
 function next() {
   if (!validate()) return
-  if (step.value < totalSteps.value) step.value++
+  if (step.value < totalSteps.value) steps.goTo(step.value + 1)
   else void submit()
 }
 
 function back() {
-  error.value = null
-  if (step.value > 1) step.value--
+  if (step.value > 1) steps.goTo(step.value - 1)
   else if (window.history.state?.back) router.back()
   else router.replace('/')
 }
@@ -316,6 +338,7 @@ function markBudgetUndecided() {
         나중에 정할게요
       </button>
     </div>
+    <LeaveConfirmSheet v-if="leaving.asking.value" @leave="leaving.confirmLeave" @stay="leaving.stay" />
   </FullScreenLayout>
 </template>
 

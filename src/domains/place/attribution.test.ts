@@ -40,6 +40,7 @@ const savedPlace: SavedPlaceView = {
   spent: 0,
   ratio: 0,
   over: false,
+  visit: 'none' as const,
 }
 
 describe('관광정보 출처 표시(D15)', () => {

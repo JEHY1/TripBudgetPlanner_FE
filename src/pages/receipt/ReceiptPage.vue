@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
+import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
 import TargetOptionItem from '@/pages/record/components/TargetOptionItem.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
@@ -292,26 +293,33 @@ async function retryOcr() {
   }
 }
 
+const confirmingCancel = ref(false)
+
+/** 서버에서 지울 영수증이 정해져 있으면 확인을 받고, 아직 읽는 중이라 모르면 화면만 나간다. */
+function askCancel() {
+  if (receipt.value) confirmingCancel.value = true
+  else leave()
+}
+
 async function cancel() {
   const current = receipt.value
-  pollAbort?.abort()
-  if (!current) {
-    leave()
-    return
-  }
+  if (!current || busy.value) return
   busy.value = true
   try {
     await cancelReceipt(tripId.value, current.id)
+    toast.show('영수증을 취소했어요.')
   } catch (failure) {
     // 이미 확정된 영수증은 취소할 수 없다(소비는 이미 만들어짐).
     if (failure instanceof ApiError && failure.code === 'RECEIPT_ALREADY_CONFIRMED') {
       toast.show('이미 기록된 영수증이에요.')
     } else if (!(failure instanceof ApiError && failure.status === 404)) {
+      confirmingCancel.value = false
       toast.show('영수증을 취소하지 못했어요. 다시 시도해 주세요.')
       busy.value = false
       return
     }
   }
+  confirmingCancel.value = false
   busy.value = false
   leave()
 }
@@ -540,7 +548,7 @@ const closedText = computed(() => {
       <span class="spinner" aria-hidden="true" />
       <h2>영수증을 읽고 있어요</h2>
       <p>보통 몇 초면 끝나요.</p>
-      <button type="button" class="secondary" :disabled="busy" @click="cancel">취소</button>
+      <button type="button" class="secondary" :disabled="busy" @click="askCancel">취소</button>
     </div>
 
     <!-- 3. 실패 -->
@@ -558,7 +566,7 @@ const closedText = computed(() => {
       >
         {{ FAILURE_ACTIONS[action].label }}
       </button>
-      <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
+      <button type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
     </div>
 
     <!-- 4. 검토 -->
@@ -648,7 +656,7 @@ const closedText = computed(() => {
       <div class="bottom">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? '기록 중…' : '이 내용으로 기록하기' }}</button>
-        <button type="button" class="link" :disabled="busy" @click="cancel">영수증 취소</button>
+        <button type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
       </div>
     </template>
 
@@ -658,6 +666,20 @@ const closedText = computed(() => {
       <button type="button" class="secondary" @click="router.replace('/history')">내역 보기</button>
       <button type="button" class="link" @click="router.replace('/receipt')">새 영수증 올리기</button>
     </div>
+
+    <ConfirmSheet
+      v-if="confirmingCancel && phase !== 'closed'"
+      title="이 영수증을 취소할까요?"
+      subtitle="취소한 영수증은 되돌릴 수 없어요."
+      confirm-label="영수증 취소하기"
+      cancel-label="돌아가기"
+      :pending="busy"
+      @confirm="cancel"
+      @close="confirmingCancel = false"
+    >
+      <p>올린 사진과 읽은 금액·날짜·상호가 지워지고, 소비 기록은 만들어지지 않아요.</p>
+      <p>다시 기록하려면 사진을 새로 올리거나 직접 입력해 주세요.</p>
+    </ConfirmSheet>
   </FullScreenLayout>
 </template>
 

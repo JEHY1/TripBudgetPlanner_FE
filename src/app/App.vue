@@ -5,6 +5,7 @@ import DeviceFrame from '@/app/layouts/DeviceFrame.vue'
 import AppToast from '@/shared/components/feedback/AppToast.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { pageKeyOf } from '@/shared/composables/useStepRoute'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,9 +32,9 @@ async function retryTrips() {
 
 <template>
   <DeviceFrame>
-    <!-- 탭 화면은 레이아웃을 유지하고, 전체 화면 단계형 화면은 쿼리가 바뀌면 새로 그린다 -->
+    <!-- 탭 화면은 레이아웃을 유지하고, 전체 화면 단계형 화면은 단계(step) 말고 주소가 바뀌면 새로 그린다 -->
     <RouterView v-slot="{ Component, route }">
-      <component :is="Component" :key="route.matched[0]?.path === '/' ? 'tabs' : route.fullPath" />
+      <component :is="Component" :key="route.matched[0]?.path === '/' ? 'tabs' : pageKeyOf(route)" />
     </RouterView>
     <div v-if="showTripGate" class="trip-gate" role="alert">
       <template v-if="trips.loadError">

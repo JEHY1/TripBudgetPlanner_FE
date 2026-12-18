@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installPageCacheGuard, SESSION_CHECK_CLASS } from './pageCacheGuard'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useDraftStore } from '@/domains/auth/stores/draftStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { setAccessToken } from '@/shared/api/client'
 import { createTestRouter, json, settle, usePinia } from '@/test/mountPage'
@@ -58,6 +59,15 @@ afterEach(() => {
 })
 
 describe('뒤로 가기로 되살아난 화면(bfcache)', () => {
+  it('화면이 그대로 살아나면 떠날 때 보관한 작성 내용을 버린다', async () => {
+    const drafts = useDraftStore()
+    drafts.register(() => ({ memo: '점심' }))
+    drafts.capture(USER_A.id, '/record')
+    leaveAndReturn(true)
+    await settle()
+    expect(drafts.draft).toBeNull()
+  })
+
   it('들어갈 때 화면을 가리고, 같은 사용자면 확인한 뒤 다시 보여 준다', async () => {
     window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }))
     expect(hidden()).toBe(true)

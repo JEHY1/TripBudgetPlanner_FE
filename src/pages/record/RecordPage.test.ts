@@ -142,12 +142,12 @@ describe('세션 만료 뒤 작성 내용', () => {
   it('이유와 함께 로그인 화면으로 보내고, 같은 사용자가 돌아오면 한 번만 복원한다', async () => {
     await expireWhileSaving()
     expect(router.currentRoute.value.name).toBe('login')
-    expect(router.currentRoute.value.query).toEqual({ redirect: '/record', session: 'expired' })
+    expect(router.currentRoute.value.query).toEqual({ redirect: '/record?step=2', session: 'expired' })
     expect(sessionStorage.getItem(DRAFT_STORAGE_KEY)).toContain('점심 메모')
 
     await useAuthStore().login('a', 'pw')
     openTrip()
-    await router.replace('/record')
+    await router.replace('/record?step=2')
     await settle()
     expect(page.root.querySelector('.amount-summary')?.textContent).toContain('10,000원')
     expect(page.root.querySelector('.option.selected')?.textContent).toContain('첨성대')

@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, type Component } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter, RouterView, type Router, type RouterHistory } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView, type LocationQuery, type Router, type RouterHistory } from 'vue-router'
+import { pageKeyOf } from '@/shared/composables/useStepRoute'
 
 const Blank: Component = { render: () => null }
 const PATHS = ['login', 'register', 'record', 'receipt', 'explore', 'done', 'account', 'history']
@@ -11,21 +12,25 @@ export function createTestRouter(pages: Record<string, Component> = {}, history:
     history,
     routes: [
       { path: '/', name: 'home', component: Blank },
+      { path: '/trips/new', name: 'new-trip', component: pages['new-trip'] ?? Blank },
       ...PATHS.map((name) => ({ path: `/${name}`, name, component: pages[name] ?? Blank })),
     ],
   })
 }
 
-/** `App.vue`처럼 주소가 바뀌면 화면을 새로 그린다. */
+/** `App.vue`처럼 단계(step) 말고 주소가 바뀌면 화면을 새로 그린다. */
 export async function mountPages(router: Router, path: string) {
   const root = document.createElement('div')
-  document.body.append(root)
+  // 바텀시트가 옮겨 그려지는 자리(`DeviceFrame.vue`)
+  const overlay = document.createElement('div')
+  overlay.id = 'overlay-root'
+  document.body.append(root, overlay)
   await router.push(path)
   const app = createApp({
     render: () =>
       h(RouterView, null, {
-        default: (slot: { Component: Component; route: { fullPath: string } }) =>
-          slot.Component && h(slot.Component, { key: slot.route.fullPath }),
+        default: (slot: { Component: Component; route: { path: string; query: LocationQuery } }) =>
+          slot.Component && h(slot.Component, { key: pageKeyOf(slot.route) }),
       }),
   })
   app.use(router)
@@ -33,9 +38,11 @@ export async function mountPages(router: Router, path: string) {
   await settle()
   return {
     root,
+    overlay,
     unmount() {
       app.unmount()
       root.remove()
+      overlay.remove()
     },
   }
 }

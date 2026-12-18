@@ -1,5 +1,6 @@
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
+import { useDraftStore } from '@/domains/auth/stores/draftStore'
 
 /** 이 클래스가 붙어 있는 동안 앱 화면을 가린다(`global.css`). */
 export const SESSION_CHECK_CLASS = 'session-check'
@@ -27,8 +28,11 @@ export function installPageCacheGuard(
     }
     root.classList.add(SESSION_CHECK_CLASS)
     const result = await useAuthStore().revalidate()
-    if (result === 'same') root.classList.remove(SESSION_CHECK_CLASS)
-    else if (result === 'signed-out') location.replace(router.resolve({ name: 'login' }).href)
+    if (result === 'same') {
+      // 화면이 입력값까지 그대로 살아 있으므로 떠날 때 보관한 작성 내용은 버린다.
+      useDraftStore().clear()
+      root.classList.remove(SESSION_CHECK_CLASS)
+    } else if (result === 'signed-out') location.replace(router.resolve({ name: 'login' }).href)
     // 다른 사용자이거나 확인하지 못했으면 메모리를 버리고 앱을 처음부터 다시 연다.
     else location.reload()
   })
