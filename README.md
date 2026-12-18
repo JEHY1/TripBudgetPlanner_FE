@@ -39,9 +39,11 @@ docker buildx build --platform linux/arm64 --load -t tripbudgetplanner-fe:local 
 
 `.github/workflows/ci.yml`
 
-- Pull request: `npm ci` → `npm run build` → `npm test`
-- `master` push: 같은 검사가 통과하면 `ghcr.io/jehy1/tripbudgetplanner-fe:<commit SHA>`(linux/arm64)를 올립니다.
+- Pull request: `npm ci` → `npm run build` → `npm test`를 돌리고, 따로 linux/arm64 이미지를 빌드해 검사합니다. 이미지는 올리지 않습니다.
+- `master` push: 같은 테스트와 이미지 검사를 통과하면 그 이미지를 `ghcr.io/jehy1/tripbudgetplanner-fe:<commit SHA>`로 올립니다.
   VM 배포는 아직 하지 않습니다.
+
+이미지 검사(`.github/scripts/build-image.sh`)는 이미지를 실행하지 않고 플랫폼, `/srv`의 필수 파일, `.env`와 소스가 섞이지 않았는지를 봅니다.
 
 ## 화면
 
