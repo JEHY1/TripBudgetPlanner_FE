@@ -164,6 +164,7 @@ function openUnsettled(item: ReceiptDto) {
 
 const UPLOAD_MESSAGES: Record<string, string> = {
   FILE_TOO_LARGE: '10MB 이하 이미지로 다시 골라 주세요.',
+  IMAGE_DIMENSIONS_TOO_LARGE: '사진 해상도가 너무 커요. 4,000만 화소 이하로 줄이거나 다른 사진을 골라 주세요.',
   UNSUPPORTED_MEDIA_TYPE: 'JPG·PNG·WebP 이미지만 올릴 수 있어요. HEIC 사진은 JPG로 바꾼 뒤 올려 주세요.',
   INVALID_IMAGE: '이미지를 읽을 수 없어요. 다른 사진으로 다시 시도해 주세요.',
   TRIP_COMPLETED: '완료한 여행에는 영수증을 올릴 수 없어요.',
@@ -519,7 +520,7 @@ const closedText = computed(() => {
         앨범에서 선택
         <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="onFile" />
       </label>
-      <p class="hint">JPG·PNG·WebP, 10MB 이하</p>
+      <p class="hint">JPG·PNG·WebP, 10MB·4,000만 화소 이하</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button type="button" class="link" @click="manualEntry">카메라를 쓸 수 없나요? 직접 기록하기</button>
 

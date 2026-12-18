@@ -72,6 +72,7 @@ export function isReceiptPending(status: ReceiptStatus) {
 
 /**
  * 업로드 전 검사. 서버와 같은 기준(JPEG/PNG/WebP, 10 MiB)으로 막아 413/415 왕복을 줄인다.
+ * 해상도(가로 x 세로 40,000,000화소, 한 변 65,535픽셀 이하)는 여기서 보지 않고 서버가 413 `IMAGE_DIMENSIONS_TOO_LARGE`로 거절한다.
  * HEIC 등은 변환하지 않고 `UNSUPPORTED_MEDIA_TYPE`으로 안내한다. 서버 검사가 최종 기준이다.
  */
 export function checkReceiptFile(file: File): ApiError | null {
@@ -90,7 +91,7 @@ function receiptPath(tripId: string, receiptId: string) {
 
 /**
  * 영수증 업로드(202). Idempotency-Key 필수: 같은 파일 bytes 재전송에만 같은 키를 쓴다.
- * 413 `FILE_TOO_LARGE`, 415 `UNSUPPORTED_MEDIA_TYPE`, 400 `INVALID_IMAGE`는 자동 재시도하지 않는다.
+ * 413 `FILE_TOO_LARGE`(용량)·`IMAGE_DIMENSIONS_TOO_LARGE`(해상도), 415 `UNSUPPORTED_MEDIA_TYPE`, 400 `INVALID_IMAGE`는 자동 재시도하지 않는다.
  */
 export async function uploadReceipt(tripId: string, file: File, idempotencyKey: string): Promise<ReceiptUploadResult> {
   const invalid = checkReceiptFile(file)
