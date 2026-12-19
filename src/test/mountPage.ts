@@ -13,6 +13,7 @@ export function createTestRouter(pages: Record<string, Component> = {}, history:
     routes: [
       { path: '/', name: 'home', component: Blank },
       { path: '/trips/new', name: 'new-trip', component: pages['new-trip'] ?? Blank },
+      { path: '/trips/:tripId/edit', name: 'edit-trip', component: pages['edit-trip'] ?? Blank },
       ...PATHS.map((name) => ({ path: `/${name}`, name, component: pages[name] ?? Blank })),
     ],
   })

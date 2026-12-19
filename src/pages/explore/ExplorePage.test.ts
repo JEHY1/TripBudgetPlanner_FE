@@ -83,6 +83,16 @@ describe('탐색 목록', () => {
     expect(root.querySelector('.region[aria-selected="true"]')?.textContent?.trim()).toBe('제주')
   })
 
+  it('통합 지역은 짧은 이름으로 보여 주고, 여행의 예전 지역이 목록에 없으면 첫 지역을 연다', async () => {
+    const trips = useTripStore()
+    trips.regions = [...regions, { id: '16', code: '38', name: '전남광주통합특별시', parentId: null }]
+    trips.workspaces[0].trip.regionId = '5'
+    const { root } = await open()
+    expect([...root.querySelectorAll('.region')].map((tab) => tab.textContent?.trim())).toEqual(['서울', '제주', '전남광주'])
+    expect(root.querySelector('.region[aria-selected="true"]')?.textContent?.trim()).toBe('서울')
+    expect(requests.map((url) => url.searchParams.get('regionId'))).toEqual(['1'])
+  })
+
   it('받은 개수가 아니라 서버의 전체 수를 보여 주고, 끝까지 이어 불러온다', async () => {
     const { root, cards, count } = await open()
     expect(count()).toBe('253곳')
