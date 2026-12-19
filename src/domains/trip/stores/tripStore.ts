@@ -13,6 +13,7 @@ import {
   type ExpenseCreateInput,
   type ExpenseUpdateInput,
 } from '@/domains/expense/api'
+import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
 import { isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
 import {
   getBudget,
@@ -1012,6 +1013,7 @@ export const useTripStore = defineStore('trip', () => {
     try {
       const { summary, tripVersion } = await updateBudgetRequest(tripId, trip.value.version, input)
       assertOwner(requestOwner)
+      useNotificationStore().scheduleUnreadRefresh()
       applyBudgetSummary(tripId, summary, tripVersion)
     } catch (error) {
       await recoverFromWriteError(error, requestOwner)
@@ -1126,6 +1128,7 @@ export const useTripStore = defineStore('trip', () => {
       }
     }
     assertOwner(requestOwner)
+    useNotificationStore().scheduleUnreadRefresh()
     upsertExpense(tripId, created)
     return created
   }
@@ -1142,6 +1145,7 @@ export const useTripStore = defineStore('trip', () => {
     try {
       const updated = validateExpense(await updateExpenseRequest(tripId, expenseId, target.version, input))
       assertOwner(requestOwner)
+      useNotificationStore().scheduleUnreadRefresh()
       upsertExpense(tripId, updated)
       return updated
     } catch (error) {
@@ -1150,17 +1154,22 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
-  /** 다른 API(영수증 확정 등)가 만든 소비를 원장에 반영한다. */
+  /** 다른 API(영수증 확정 등)가 만든 소비를 원장에 반영한다. 화면을 떠난 사이 세션이 바뀌었으면 아무것도 하지 않는다. */
   function applyExpense(expense: Expense) {
     const valid = validateExpense(expense)
+    if (workspaceIndex(valid.tripId) < 0) return
+    useNotificationStore().scheduleUnreadRefresh()
     upsertExpense(valid.tripId, valid)
   }
 
-  /** 소비 한 건을 서버에서 다시 받아 반영한다(예: `RECEIPT_ALREADY_CONFIRMED`의 기존 소비). */
+  /** 소비 한 건을 서버에서 다시 받아 반영한다(예: `RECEIPT_ALREADY_CONFIRMED`의 기존 소비). 응답을 못 받은 확정일 수 있어 안 읽은 수도 다시 읽는다. */
   async function loadExpense(tripId: string, expenseId: string): Promise<Expense> {
     const requestOwner = ownerId
     const expense = validateExpense(await getExpense(tripId, expenseId))
-    if (ownerId === requestOwner) upsertExpense(tripId, expense)
+    if (ownerId === requestOwner) {
+      useNotificationStore().scheduleUnreadRefresh()
+      upsertExpense(tripId, expense)
+    }
     return expense
   }
 
@@ -1234,6 +1243,7 @@ export const useTripStore = defineStore('trip', () => {
             created = await expenseFromExpiredResult(tripId, error)
           }
           if (ownerId !== requestOwner) return
+          useNotificationStore().scheduleUnreadRefresh()
           upsertExpense(tripId, created)
           removePending(tripId, pending.idempotencyKey)
         } catch (error) {

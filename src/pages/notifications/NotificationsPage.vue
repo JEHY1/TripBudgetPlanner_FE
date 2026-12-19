@@ -90,8 +90,13 @@ function goBack() {
         <button type="button" :disabled="loading" @click="store.loadFirst()">다시 시도</button>
       </div>
       <p v-else-if="!loaded && loading" class="state">불러오는 중이에요…</p>
+      <!-- 빈 알림함을 보는 동안 저장 뒤 다시 읽은 수가 늘어난 경우 -->
+      <div v-else-if="loaded && items.length === 0 && unreadCount > 0" class="state" role="status">
+        <span>새 알림이 왔어요.</span>
+        <button type="button" :disabled="loading" @click="store.loadFirst()">알림 보기</button>
+      </div>
       <p v-else-if="loaded && items.length === 0" class="state">
-        아직 알림이 없어요. 매일 23시 소비 리포트와 예산 알림이 여기에 모여요.
+        아직 알림이 없어요. 매일 23시에 정리하는 소비 리포트와, 예산이 얼마 남지 않았거나 넘었을 때 보내는 알림이 여기에 모여요.
       </p>
 
       <ul v-if="items.length > 0" class="list">

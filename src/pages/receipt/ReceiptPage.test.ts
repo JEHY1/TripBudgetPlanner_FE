@@ -4,16 +4,33 @@ import ReceiptPage from './ReceiptPage.vue'
 import { installSessionExpiredHandler } from '@/app/sessionExpiry'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { DRAFT_STORAGE_KEY } from '@/domains/auth/stores/draftStore'
+import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { configureSessionExpiredHandler, setAccessToken } from '@/shared/api/client'
 import { button, createTestRouter, json, mountPages, settle, type, usePinia } from '@/test/mountPage'
 
 const USER = { id: 'user-a', loginId: 'a', nickname: 'A' }
+const expense = {
+  id: 'e-1',
+  tripId: 't-1',
+  tripPlaceId: null,
+  placeName: null,
+  merchantName: null,
+  receiptId: 'r-1',
+  category: 'transport',
+  amount: 5000,
+  spentOn: '2020-01-01',
+  memo: '',
+  createdAt: '2020-01-01T00:00:00Z',
+  updatedAt: '2020-01-01T00:00:00Z',
+  version: 0,
+}
 const router = createTestRouter({ receipt: ReceiptPage })
 let receipt: Record<string, unknown>
 let cancelled: string[]
 let cancelReply: () => Response
 let uploadReply: () => Response
+let confirmReply: () => Response
 let uploadKeys: (string | null)[]
 let page: Awaited<ReturnType<typeof mountPages>>
 
@@ -40,6 +57,7 @@ beforeEach(async () => {
   cancelled = []
   cancelReply = () => new Response(null, { status: 204 })
   uploadKeys = []
+  confirmReply = () => json({ code: 'UNAUTHORIZED' }, 401)
   receipt = {
     id: 'r-1',
     tripId: 't-1',
@@ -63,7 +81,9 @@ beforeEach(async () => {
         uploadKeys.push(new Headers(init.headers).get('Idempotency-Key'))
         return uploadReply()
       }
-      if (url.endsWith('/auth/refresh') || url.endsWith('/confirm')) return json({ code: 'UNAUTHORIZED' }, 401)
+      if (url.endsWith('/confirm')) return confirmReply()
+      if (url.endsWith('/expenses/e-1')) return json(expense)
+      if (url.endsWith('/auth/refresh')) return json({ code: 'UNAUTHORIZED' }, 401)
       if (url.endsWith('/auth/login')) return json({ accessToken: 'new', tokenType: 'Bearer', expiresIn: 900, user: USER })
       if (url.endsWith('/image')) return new Response('image-bytes')
       if (url.endsWith('/receipts/r-1')) return json(receipt)
@@ -96,6 +116,22 @@ describe('영수증 확인 화면', () => {
     expect(alert.textContent).toBe('원화 금액을 입력해 주세요.')
     expect(alert.nextElementSibling).toBe(button(page.root, '이 내용으로 기록하기'))
     expect(document.activeElement).toBe(input('amount'))
+  })
+
+  it.each([
+    ['확정됨', () => json({ receipt, expense }, 201), 1, '/done'],
+    ['응답을 놓친 확정', () => json({ code: 'RECEIPT_ALREADY_CONFIRMED', expenseId: 'e-1' }, 409), 1, '/done'],
+    ['실패', () => json({ code: 'VALIDATION_ERROR' }, 400), 0, '/receipt'],
+  ] as const)('%s: 확정된 경우에만 안 읽은 알림 수를 나중에 다시 읽는다', async (_name, reply, times, path) => {
+    const schedule = vi.spyOn(useNotificationStore(), 'scheduleUnreadRefresh').mockImplementation(() => undefined)
+    confirmReply = reply
+    page = await mountPages(router, '/receipt?id=r-1')
+    button(page.root, '교통비').click()
+    await settle()
+    button(page.root, '이 내용으로 기록하기').click()
+    await settle()
+    expect(router.currentRoute.value.path).toBe(path)
+    expect(schedule).toHaveBeenCalledTimes(times)
   })
 
   it('세션이 만료돼도 고친 값을 복원하고, 이미지는 저장하지 않는다', async () => {
