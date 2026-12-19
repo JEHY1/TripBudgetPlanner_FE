@@ -636,6 +636,19 @@ export const useTripStore = defineStore('trip', () => {
     return regionRequest
   }
 
+  /**
+   * 서버가 없는 지역이라고 거절했을 때 지역 목록을 다시 받는다. 지역이 합쳐지면 저장된 여행의 지역도
+   * 바뀌므로 여행 목록도 맞춘다. 실패해도 원래 오류 안내를 막지 않는다.
+   */
+  async function reloadRegions() {
+    try {
+      await loadRegions(true)
+      if (initialized.value) await refreshTripList()
+    } catch {
+      // 지역 목록의 실패는 `regionsError`로 보여 준다.
+    }
+  }
+
   async function loadAttractionTypes(force = false): Promise<AttractionTypeDto[]> {
     if (attractionTypes.value.length > 0 && !force) return attractionTypes.value
     try {
@@ -1304,6 +1317,7 @@ export const useTripStore = defineStore('trip', () => {
     initialize,
     setOwner,
     loadRegions,
+    reloadRegions,
     loadAttractionTypes,
     attractionTypes,
     attractionTypesError,

@@ -81,7 +81,8 @@ export interface TripInput {
 
 export interface TripUpdateInput {
   name: string
-  regionId: string | null
+  /** 없으면 보내지 않는다. 서버는 저장된 지역을 그대로 둔다. */
+  regionId?: string | null
   startDate: string
   endDate: string
 }

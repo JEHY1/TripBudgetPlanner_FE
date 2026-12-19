@@ -27,6 +27,8 @@ const totalSteps = computed(() => (editing.value ? 2 : 3))
 
 const name = ref(editing.value ? editingTrip.value.name : '')
 const regionId = ref<string | null>(editing.value ? editingTrip.value.regionId : null)
+/** 수정에서 지역을 바꿨는지 가리는 기준. 바꾸지 않았으면 보내지 않아, 없어진 지역이 이름·기간 저장을 막지 않는다. */
+const originalRegionId = regionId.value
 const startDate = ref(editing.value ? editingTrip.value.startDate : todaySeoulISO())
 const endDate = ref(editing.value ? editingTrip.value.endDate : todaySeoulISO())
 const budget = useAmountInput(0)
@@ -64,11 +66,12 @@ const staysHere = (name: unknown) =>
 const leaving = useLeaveConfirm((to) => isDirty() && !staysHere(to.name))
 
 /* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
-const draft = useSessionDraft(() => ({ ...inputs(), lastCreateBody, idempotencyKey }))
+const draft = useSessionDraft(() => ({ ...inputs(), originalRegionId, lastCreateBody, idempotencyKey }))
 draft.keepOnReload(isDirty)
 draft.restore((saved) => {
   name.value = saved.name
-  regionId.value = saved.regionId
+  // 수정에서 지역을 바꾸지 않았으면 지금 저장된 지역을 쓴다. 그 사이 서버에서 지역이 합쳐졌을 수 있다.
+  if (!editing.value || saved.regionId !== saved.originalRegionId) regionId.value = saved.regionId
   startDate.value = saved.startDate
   endDate.value = saved.endDate
   budget.set(saved.budget)
@@ -120,6 +123,15 @@ async function retryRegions() {
   }
 }
 
+const REGION_GONE_TEXT = '지역 목록이 바뀌었어요. 대표 지역을 다시 골라 주세요.'
+
+/** 새 여행에 고른 지역이 정상으로 받은 지역 목록에 없으면 true. 수정은 서버가 거절할 때만 다시 고르게 한다. */
+function regionGone() {
+  if (editing.value || regionId.value === null) return false
+  if (!regions.value.length || regionsLoading.value || regionsError.value) return false
+  return !regions.value.some((region) => region.id === regionId.value)
+}
+
 function validate(): boolean {
   error.value = null
   if (step.value === 1 && !name.value.trim()) error.value = '여행 이름을 입력해 주세요.'
@@ -132,6 +144,7 @@ function validate(): boolean {
       error.value = `${names.join(', ')}의 방문일이 새 기간 밖이에요. 방문일을 먼저 비우거나 옮겨 주세요.`
     }
   }
+  if (!error.value && regionGone()) error.value = REGION_GONE_TEXT
   return error.value === null
 }
 
@@ -175,7 +188,7 @@ function errorText(cause: unknown) {
     case 'INVALID_TRIP_DATES':
       return '여행 기간을 다시 확인해 주세요.'
     case 'INVALID_REGION':
-      return '대표 지역을 다시 골라 주세요.'
+      return REGION_GONE_TEXT
     case 'INVALID_BUDGET':
       return '예산 금액을 확인해 주세요.'
     case 'IDEMPOTENCY_KEY_REUSED':
@@ -200,7 +213,7 @@ async function submit() {
     if (editing.value) {
       await tripStore.updateTrip({
         name: name.value.trim(),
-        regionId: regionId.value,
+        regionId: regionId.value === originalRegionId ? undefined : regionId.value,
         startDate: startDate.value,
         endDate: endDate.value,
       })
@@ -225,6 +238,7 @@ async function submit() {
     leaving.allow()
     await steps.finish({ path: '/done', query: { type: 'trip' } })
   } catch (cause) {
+    if (cause instanceof ApiError && cause.code === 'INVALID_REGION') await tripStore.reloadRegions()
     error.value = errorText(cause)
   } finally {
     pending.value = false
