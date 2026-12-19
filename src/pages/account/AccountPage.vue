@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
+import { useStepRoute } from '@/shared/composables/useStepRoute'
 import { ApiError } from '@/shared/api/client'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
@@ -11,6 +12,8 @@ import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
 import { watchNotificationPermission } from '@/domains/notification/webPush'
 import { detectPushDevice, webPushGuide } from '@/domains/notification/webPushGuide'
 import type { NotificationPreferencesInput } from '@/domains/notification/api'
+import WithdrawalPanel from './components/WithdrawalPanel.vue'
+import { useWithdrawal } from './composables/useWithdrawal'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -205,6 +208,41 @@ async function toggleWebPush(event: Event) {
   }
 }
 
+/* 회원 탈퇴: 계정(1) → 안내와 비밀번호(2) → 마지막 확인 시트(3). 뒤로 가기는 한 단계씩 돌아간다. */
+const {
+  phase: withdrawalPhase,
+  busy: withdrawalBusy,
+  password: withdrawalPassword,
+  fieldError: withdrawalFieldError,
+  formError: withdrawalFormError,
+  outcome: withdrawalOutcome,
+  ...withdrawal
+} = useWithdrawal(() => {
+  if (step.value === 3) steps.goTo(2)
+})
+// 처리 중에는 뒤로 가기나 알림 클릭으로 화면이 바뀌지 않게 한다.
+onBeforeRouteUpdate(() => !withdrawalBusy.value)
+onBeforeRouteLeave(() => !withdrawalBusy.value)
+const steps = useStepRoute({
+  base: 1,
+  last: () => 3,
+  canEnter: (target) => target < 3 || !!withdrawalPassword.value,
+})
+const { step } = steps
+onMounted(steps.ensureEnterable)
+
+const withdrawalEntry = ref<HTMLButtonElement | null>(null)
+watch(step, async (now) => {
+  if (now !== 1) return
+  withdrawal.leave()
+  await nextTick()
+  withdrawalEntry.value?.focus()
+})
+
+function requestWithdrawal() {
+  if (withdrawal.validate()) steps.goTo(3)
+}
+
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.replace('/')
@@ -213,8 +251,22 @@ function goBack() {
 
 <template>
   <FullScreenLayout tone="bg">
-    <SubPageHeader title="내 계정" @back="goBack" />
-    <main class="account-content">
+    <WithdrawalPanel
+      v-if="step > 1"
+      v-model:password="withdrawalPassword"
+      :confirming="step === 3"
+      :phase="withdrawalPhase"
+      :field-error="withdrawalFieldError"
+      :form-error="withdrawalFormError"
+      :outcome="withdrawalOutcome"
+      @back="steps.goTo(1)"
+      @request="requestWithdrawal"
+      @cancel="steps.goTo(2)"
+      @confirm="withdrawal.submit"
+      @recheck="withdrawal.recheck"
+    />
+    <SubPageHeader v-if="step === 1" title="내 계정" @back="goBack" />
+    <main v-if="step === 1" class="account-content">
       <section class="profile-card">
         <span class="avatar" aria-hidden="true">{{ (auth.user?.nickname ?? '나').slice(0, 1) }}</span>
         <div class="profile-copy">
@@ -320,6 +372,9 @@ function goBack() {
 
       <p v-if="message" class="message" :class="{ error: messageIsError }" role="status">{{ message }}</p>
       <button class="logout" type="button" :disabled="pending" @click="logout">로그아웃</button>
+      <div class="withdrawal-entry">
+        <button ref="withdrawalEntry" type="button" :disabled="pending" @click="steps.goTo(2)">회원 탈퇴</button>
+      </div>
     </main>
   </FullScreenLayout>
 </template>
@@ -473,6 +528,20 @@ input {
   border: 1px solid var(--color-line);
   background: var(--color-surface);
   color: var(--color-danger);
+}
+/* 로그아웃을 누르려다 잘못 누르지 않게 떨어뜨린다 */
+.withdrawal-entry {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
+  text-align: center;
+}
+.withdrawal-entry button {
+  min-height: 44px;
+  padding: 0 16px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-decoration: underline;
 }
 button:disabled {
   opacity: 0.58;

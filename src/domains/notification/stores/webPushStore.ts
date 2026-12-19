@@ -497,6 +497,20 @@ export const useWebPushStore = defineStore('webPush', () => {
   }
 
   /**
+   * 탈퇴가 끝난 뒤에 부른다. 서버 구독은 이미 지워졌으므로 API는 부르지 않고 브라우저 구독만 해제한다.
+   * 진행 중이던 등록과 저장된 id는 바로 버리고, 해제가 실패하거나 끝나지 않아도 제한 시간 뒤에 돌아온다.
+   */
+  async function releaseForWithdrawal() {
+    end('logout')
+    setSubscriptionId(null)
+    const release = async () => {
+      const current = await getCurrentSubscription()
+      if (current) await unsubscription.run(current)
+    }
+    await limit(release(), WEB_PUSH_OFF_LIMIT_MS).catch(() => undefined)
+  }
+
+  /**
    * 앱 시작·로그인·`pushsubscriptionchange` 때 현재 구독을 다시 PUT한다
    * (서버가 404/410 구독을 지웠을 수 있음). 권한이 granted이고 설정이 켜진 경우에만 하며 실패는 삼킨다.
    */
@@ -583,6 +597,7 @@ export const useWebPushStore = defineStore('webPush', () => {
     disable,
     unsubscribeAndDelete,
     teardownForLogout,
+    releaseForWithdrawal,
     sync,
     reset,
   }

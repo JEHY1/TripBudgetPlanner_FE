@@ -4,6 +4,7 @@ import App from '@/app/App.vue'
 import { router } from '@/app/router'
 import { installPageCacheGuard } from '@/app/pageCacheGuard'
 import { installSessionExpiredHandler } from '@/app/sessionExpiry'
+import { installWithdrawalTabSync } from '@/app/withdrawalExit'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { clearLegacyPendingReceipts } from '@/domains/receipt/legacyPendingReceipts'
 import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
@@ -23,6 +24,7 @@ app.use(pinia)
 
 const auth = useAuthStore(pinia)
 installSessionExpiredHandler(router)
+installWithdrawalTabSync(router)
 
 app.use(router).mount('#app')
 installPageCacheGuard(router)

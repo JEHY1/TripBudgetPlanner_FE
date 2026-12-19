@@ -78,3 +78,20 @@ describe('세션 만료 안내', () => {
     expect(text('.notice')).toBe('로그인이 만료됐어요. 다시 로그인하면 이어서 할 수 있어요.')
   })
 })
+
+describe('탈퇴 완료 안내', () => {
+  it('한 번만 보이고 새로고침하거나 다른 화면에 다녀오면 남지 않는다', async () => {
+    const router = createTestRouter({ login: AuthPage, register: AuthPage }, createWebHistory())
+    page = await mountPages(router, '/login?message=withdrawn')
+    expect(text('.notice')).toContain('탈퇴했어요')
+    expect(document.activeElement?.className).toContain('notice')
+    expect(location.pathname + location.search).toBe('/login')
+    await router.push('/register')
+    await settle()
+    router.back()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await settle()
+    expect(location.pathname + location.search).toBe('/login')
+    expect(text('.notice')).toBeNull()
+  })
+})
