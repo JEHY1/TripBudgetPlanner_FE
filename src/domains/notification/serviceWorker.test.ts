@@ -77,6 +77,15 @@ describe('서비스 워커', () => {
     expect(self.clients.openWindow).not.toHaveBeenCalled()
   })
 
+  it.each(['BUDGET_80_PERCENT', 'BUDGET_EXCEEDED', 'DAILY_TARGET_EXCEEDED'])(
+    'notificationclick: 저장 직후 온 %s는 reportId가 null이어도 종류와 여행으로 이동한다',
+    async (type) => {
+      const { self, dispatch } = loadServiceWorker()
+      await dispatch('notificationclick', { notification: { close: vi.fn(), data: { ...MESSAGE, type, reportId: null } } })
+      expect(self.clients.openWindow).toHaveBeenCalledWith(`/push-open?notificationId=501&type=${type}&tripId=12`)
+    },
+  )
+
   it('notificationclick: 열린 창이 없으면 새 창을 연다', async () => {
     const { self, dispatch } = loadServiceWorker()
     await dispatch('notificationclick', { notification: { close: vi.fn(), data: { ...MESSAGE, tripId: null } } })
