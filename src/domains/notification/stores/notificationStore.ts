@@ -27,6 +27,8 @@ export const useNotificationStore = defineStore('notification', () => {
   const error = ref<string | null>(null)
   const preferences = ref<NotificationPreferencesDto | null>(null)
   let sequence = 0
+  /** 로그인 세션 구분. 이전 사용자의 늦은 응답이 설정을 덮지 않게 한다. */
+  let session = 0
 
   /** 첫 페이지를 다시 받는다(알림함 진입 시). `unreadCount`도 함께 갱신된다. */
   async function loadFirst() {
@@ -91,24 +93,29 @@ export const useNotificationStore = defineStore('notification', () => {
   }
 
   async function loadPreferences() {
-    preferences.value = await getNotificationPreferences()
-    return preferences.value
+    const at = session
+    const loaded = await getNotificationPreferences()
+    if (at === session) preferences.value = loaded
+    return loaded
   }
 
   /** 설정 전체 교체. 실패하면 이전 값으로 되돌리고 오류를 던진다. */
   async function savePreferences(input: NotificationPreferencesInput) {
+    const at = session
     const previous = preferences.value
     if (previous) preferences.value = { ...previous, ...input }
     try {
-      preferences.value = await updateNotificationPreferences(input)
+      const saved = await updateNotificationPreferences(input)
+      if (at === session) preferences.value = saved
     } catch (failure) {
-      preferences.value = previous
+      if (at === session) preferences.value = previous
       throw failure
     }
   }
 
   function reset() {
     sequence++
+    session++
     items.value = []
     nextCursor.value = null
     unreadCount.value = 0

@@ -60,12 +60,100 @@ export function subscriptionToDto(subscription: PushSubscription): PushSubscript
   return { endpoint: json.endpoint, expirationTime: json.expirationTime ?? null, keys: { p256dh, auth } }
 }
 
-/** 등록된 서비스 워커를 기다린다(앱 시작 때 `registerServiceWorker`로 등록). */
-export async function getServiceWorkerRegistration(): Promise<ServiceWorkerRegistration> {
-  const existing = await navigator.serviceWorker.getRegistration()
-  if (existing) return existing
-  await navigator.serviceWorker.register(SERVICE_WORKER_URL)
-  return navigator.serviceWorker.ready
+/**
+ * 알림 권한이 바뀌었을 수 있을 때마다 `onChange`를 부른다(화면으로 돌아옴, 권한 `change`). 권한 창은 띄우지 않는다.
+ * @returns 감시를 멈추는 함수
+ */
+export function watchNotificationPermission(onChange: () => void): () => void {
+  let stopped = false
+  let status: PermissionStatus | null = null
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') onChange()
+  }
+  const hasDocument = typeof document !== 'undefined'
+  if (hasDocument) document.addEventListener('visibilitychange', onVisible)
+  // 권한 조회를 지원하지 않는 브라우저는 visibilitychange만 쓴다.
+  navigator.permissions
+    ?.query({ name: 'notifications' })
+    .then((found) => {
+      if (stopped) return
+      status = found
+      status.addEventListener('change', onChange)
+    })
+    .catch(() => undefined)
+  return () => {
+    stopped = true
+    if (hasDocument) document.removeEventListener('visibilitychange', onVisible)
+    status?.removeEventListener('change', onChange)
+  }
+}
+
+const PERMISSION_POLL_MS = 500
+const PERMISSION_POLL_LIMIT_MS = 120_000
+
+/**
+ * 알림 권한을 요청하고 답을 기다린다. **사용자 클릭 안에서** 첫 비동기 작업으로 불러야 한다.
+ * 삼성 인터넷에서 허용해도 Promise가 끝나지 않고 옛 콜백만 불린다는 보고가 있어 콜백도 받고,
+ * 둘 다 오지 않아도 권한 값이 `granted`로 바뀌면 허용으로 본다. 아무 답이 없으면 끝나지 않으므로
+ * 기다리는 시간은 호출하는 쪽에서 정한다.
+ */
+export function requestNotificationPermission(): Promise<NotificationPermission> {
+  return new Promise((resolve) => {
+    let stopWatching: () => void = () => undefined
+    let poll: ReturnType<typeof setInterval> | undefined
+    let settled = false
+    const settle = (answer: NotificationPermission) => {
+      if (settled) return
+      settled = true
+      clearInterval(poll)
+      stopWatching()
+      // 명세대로면 콜백·Promise가 내부 값 `prompt`를 그대로 줄 수도 있다.
+      resolve(answer === 'granted' || answer === 'denied' ? answer : 'default')
+    }
+    const check = () => {
+      if (currentPermission() === 'granted') settle('granted')
+    }
+    const fail = () => settle(currentPermission())
+    try {
+      // 아주 오래된 브라우저는 Promise 없이 콜백만 부른다.
+      const request = Notification.requestPermission(settle) as Promise<NotificationPermission> | undefined
+      request?.then(settle, fail)
+    } catch {
+      fail()
+    }
+    if (settled) return
+    stopWatching = watchNotificationPermission(check)
+    poll = setInterval(check, PERMISSION_POLL_MS)
+    setTimeout(() => clearInterval(poll), PERMISSION_POLL_LIMIT_MS)
+  })
+}
+
+/**
+ * 활성화된 서비스 워커 등록을 돌려준다(`subscribe()`는 활성 워커가 없으면 실패한다).
+ * 없으면 등록하고 활성화를 기다린다. 설치가 실패하면 던지고, 끝나지 않을 수 있어 호출하는 쪽에서 시간을 잰다.
+ */
+export async function getActiveServiceWorkerRegistration(): Promise<ServiceWorkerRegistration> {
+  const container = navigator.serviceWorker
+  let registration = await container.getRegistration()
+  if (registration?.active) return registration
+  if (!registration?.installing && !registration?.waiting) registration = await container.register(SERVICE_WORKER_URL)
+  if (registration.active) return registration
+
+  const pending = registration
+  const worker = pending.installing ?? pending.waiting
+  return new Promise((resolve, reject) => {
+    // `ready`는 설치가 실패해도 거절되지 않고 계속 기다린다.
+    const onStateChange = () => {
+      if (worker?.state === 'redundant' && !pending.active && !pending.waiting && !pending.installing) {
+        reject(new Error('SERVICE_WORKER_INSTALL_FAILED'))
+      }
+    }
+    worker?.addEventListener('statechange', onStateChange)
+    void container.ready.then((ready) => {
+      worker?.removeEventListener('statechange', onStateChange)
+      resolve(ready)
+    })
+  })
 }
 
 /** 이 브라우저의 현재 구독(없으면 null). 지원하지 않으면 null */
