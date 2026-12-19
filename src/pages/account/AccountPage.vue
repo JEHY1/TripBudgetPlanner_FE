@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
@@ -7,7 +7,9 @@ import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import { ApiError } from '@/shared/api/client'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
-import { useWebPushStore, type WebPushEnableResult } from '@/domains/notification/stores/webPushStore'
+import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
+import { watchNotificationPermission } from '@/domains/notification/webPush'
+import { detectPushDevice, webPushGuide } from '@/domains/notification/webPushGuide'
 import type { NotificationPreferencesInput } from '@/domains/notification/api'
 
 const router = useRouter()
@@ -105,9 +107,19 @@ async function loadPreferences() {
   }
 }
 
-onMounted(() => {
-  webPush.refreshEnvironment()
-  void loadPreferences()
+let stopWatchingPermission: () => void = () => undefined
+
+onMounted(async () => {
+  webPush.openScreen()
+  // 설정 앱에서 허용하고 돌아오면 권한과 구독을 다시 읽는다(권한 창은 띄우지 않는다).
+  stopWatchingPermission = watchNotificationPermission(() => void webPush.refreshDevice())
+  await loadPreferences()
+  await webPush.refreshDevice()
+})
+
+onBeforeUnmount(() => {
+  stopWatchingPermission()
+  webPush.closeScreen()
 })
 
 async function togglePreference(key: TypePreferenceKey) {
@@ -134,29 +146,47 @@ async function togglePreference(key: TypePreferenceKey) {
 
 /* 웹 푸시: 이 기기 구독(webPushStore) + 사용자 설정 webPushEnabled */
 const webPush = useWebPushStore()
-const { support: webPushSupport, permission: webPushPermission, unavailable: webPushUnavailable, busy: webPushBusy } =
-  storeToRefs(webPush)
+const {
+  support: webPushSupport,
+  permission: webPushPermission,
+  unavailable: webPushUnavailable,
+  busy: webPushBusy,
+  enabling: webPushEnabling,
+  step: webPushStep,
+  result: webPushResult,
+  subscribed: webPushSubscribed,
+} = storeToRefs(webPush)
 
-/** 서버 설정이 켜져 있고 이 기기에서도 받을 수 있을 때만 켜진 것으로 보여 준다. */
+/** 서버 설정이 켜져 있고 이 기기가 등록돼 받을 수 있을 때만 켜진 것으로 보여 준다. */
 const webPushChecked = computed(
   () =>
     !!preferences.value?.webPushEnabled &&
+    webPushSubscribed.value &&
+    !webPushEnabling.value &&
     webPushSupport.value === 'supported' &&
     webPushPermission.value === 'granted' &&
     !webPushUnavailable.value,
 )
 
-const WEB_PUSH_RESULT_TEXT: Record<Exclude<WebPushEnableResult, 'enabled'>, string> = {
-  denied: '알림 권한이 거부되어 웹 푸시를 켜지 못했어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요.',
-  unsupported: '이 브라우저는 웹 푸시를 지원하지 않아요. 앱 안 알림은 계속 받을 수 있어요.',
-  'ios-install-required': 'iPhone·iPad에서는 홈 화면에 추가한 앱에서만 웹 푸시를 켤 수 있어요.',
-  unavailable: '지금은 웹 푸시를 사용할 수 없어요. 앱 안 알림은 계속 받을 수 있어요.',
-  error: '웹 푸시를 켜지 못했어요. 잠시 후 다시 시도해 주세요.',
-}
+const pushDevice = detectPushDevice()
+
+/** 스위치 아래 안내. 진행 중이면 지금 단계를, 끝났거나 오래 걸리면 결과와 다음에 할 일을 보여 준다. */
+const webPushNotice = computed(() => {
+  if (webPushResult.value) return webPushGuide(webPushResult.value, pushDevice)
+  if (webPushBusy.value && webPushEnabling.value) {
+    const text =
+      webPushStep.value === 'permission' ? '알림 허용 창이 뜨면 허용을 눌러 주세요.' : '이 기기를 등록하고 있어요…'
+    return { text, error: false }
+  }
+  if (webPushSupport.value === 'supported' && webPushPermission.value === 'denied') {
+    return { text: webPushGuide('denied', pushDevice)?.text, error: false }
+  }
+  return null
+})
 
 /**
  * 웹 푸시 토글. 켤 때는 이 클릭 안에서 바로 권한을 요청한다(사용자 동작 필요).
- * 실패하면 사유를 보여 주고 토글을 끈 상태로 되돌린다.
+ * 결과와 늦게 끝난 결과는 `webPushNotice`로 보여 주고, 켜지지 않았으면 토글을 끈 상태로 되돌린다.
  */
 async function toggleWebPush(event: Event) {
   const input = event.target as HTMLInputElement
@@ -165,27 +195,12 @@ async function toggleWebPush(event: Event) {
     return
   }
   message.value = ''
-  preferencesSaving.value = true
   try {
-    if (!webPushChecked.value) {
-      const result = await webPush.enable()
-      if (result === 'enabled') {
-        message.value = '웹 푸시를 켰어요.'
-        messageIsError.value = false
-      } else {
-        message.value = WEB_PUSH_RESULT_TEXT[result]
-        messageIsError.value = true
-      }
-    } else {
-      await webPush.disable()
-      message.value = '웹 푸시를 껐어요.'
-      messageIsError.value = false
-    }
-  } catch (error) {
-    message.value = errorText(error)
-    messageIsError.value = true
+    if (!webPushChecked.value) await webPush.enable()
+    else await webPush.disable()
+  } catch {
+    // 끄기 실패는 `disable-failed` 안내로 보여 준다.
   } finally {
-    preferencesSaving.value = false
     input.checked = webPushChecked.value
   }
 }
@@ -256,7 +271,7 @@ function goBack() {
               type="checkbox"
               role="switch"
               :checked="preferences[item.key]"
-              :disabled="preferencesSaving"
+              :disabled="preferencesSaving || webPushBusy"
               @change="togglePreference(item.key)"
             />
           </label>
@@ -284,9 +299,17 @@ function goBack() {
                 <small v-else>이 브라우저는 웹 푸시를 지원하지 않아요. 앱 안 알림은 계속 받아요.</small>
               </span>
             </div>
-            <small v-if="webPushSupport === 'supported' && webPushPermission === 'denied'" class="pref-note">
-              브라우저에서 알림 권한이 차단돼 있어요. 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요.
-            </small>
+            <div class="push-notice" role="status">
+              <p v-if="webPushNotice" :class="{ error: webPushNotice.error }">{{ webPushNotice.text }}</p>
+            </div>
+            <button
+              v-if="webPushEnabling && !webPushBusy"
+              type="button"
+              class="pref-retry push-cancel"
+              @click="webPush.cancelEnable()"
+            >
+              켜기 취소
+            </button>
             <small class="pref-note">
               iPhone·iPad는 iOS/iPadOS 16.4 이상에서 홈 화면에 추가한 앱으로 열었을 때만 웹 푸시를 받을 수 있어요.
             </small>
@@ -338,6 +361,23 @@ function goBack() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text-faint);
+}
+.push-notice p {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-brand-soft);
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-line;
+  word-break: keep-all;
+}
+.push-notice p.error {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.push-cancel {
+  justify-self: start;
 }
 .pref-push {
   display: grid;

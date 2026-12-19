@@ -67,6 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value?.id !== result.user.id) {
       useTripStore().resetDemo()
       useNotificationStore().reset()
+      useWebPushStore().reset()
     }
     useDraftStore().keepOnlyFor(result.user.id)
     setAccessToken(result.accessToken)
