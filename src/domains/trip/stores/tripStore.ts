@@ -439,6 +439,18 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
+  /** 탈퇴한 사용자가 이 기기에 남긴 데이터를 지운다. 다른 사용자의 키는 건드리지 않는다. */
+  function forgetLocalData(userId: string) {
+    // 상태를 먼저 비워야 늦은 응답이나 감시가 지운 키를 다시 쓰지 않는다.
+    if (ownerId === userId) resetDemo()
+    try {
+      localStorage.removeItem(localKey(userId))
+      localStorage.removeItem(localKey(userId, LEGACY_LOCAL_KEY_PREFIX))
+    } catch {
+      // 저장소를 못 쓰는 환경이면 남은 것도 없다.
+    }
+  }
+
   function setOwner(userId: string) {
     if (!userId) throw new Error('AUTHENTICATED_USER_REQUIRED')
     if (ownerId === userId) return
@@ -1353,5 +1365,6 @@ export const useTripStore = defineStore('trip', () => {
     applyExpense,
     loadExpense,
     resetDemo,
+    forgetLocalData,
   }
 })

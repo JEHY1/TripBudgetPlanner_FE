@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import { ApiError } from '@/shared/api/client'
@@ -19,7 +19,18 @@ const errorMessage = ref('')
 const pending = ref(false)
 const retryAfterSeconds = ref(0)
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+/** 탈퇴를 마치고 넘어왔는지. 안내는 한 번만 보이도록 주소와 기록에서 바로 지운다. */
+const justWithdrawn = route.query.message === 'withdrawn'
+const noticeElement = ref<HTMLElement | null>(null)
+onMounted(() => {
+  if (!justWithdrawn) return
+  const { fullPath, href } = router.resolve({ name: 'login' })
+  // `router.replace`는 화면을 새로 그려 안내까지 지우므로 기록만 고친다(`current`는 vue-router가 읽는 주소).
+  window.history.replaceState({ ...window.history.state, current: fullPath }, '', href)
+  noticeElement.value?.focus()
+})
 const sessionNotice = computed(() => {
+  if (justWithdrawn) return '탈퇴했어요. 계정과 기록을 지웠고 모든 기기에서 로그아웃됐어요.'
   if (justRegistered) return '가입은 완료됐어요. 가입한 로그인 ID로 로그인하면 시작할 수 있어요.'
   if (route.query.session === 'csrf' || auth.initializationError === 'CSRF_VALIDATION_FAILED') {
     return '세션 요청의 출처를 확인할 수 없습니다. FE origin 허용 설정을 확인해 주세요.'
@@ -186,7 +197,7 @@ onBeforeUnmount(() => clearTimeout(retryTimer))
           />
         </label>
 
-        <p v-if="sessionNotice" class="notice" role="status">{{ sessionNotice }}</p>
+        <p v-if="sessionNotice" ref="noticeElement" class="notice" role="status" tabindex="-1">{{ sessionNotice }}</p>
         <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
         <button class="submit" type="submit" :disabled="pending || retryAfterSeconds > 0">

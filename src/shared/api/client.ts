@@ -51,6 +51,8 @@ interface RequestOptions {
   headers?: HeadersInit
   /** 이미지 같은 바이너리 응답은 'blob' */
   responseType?: 'json' | 'blob'
+  /** 끊으면 `NETWORK_ERROR`로 실패하고, refresh 뒤의 재전송도 하지 않는다. */
+  signal?: AbortSignal
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/$/, '')
@@ -222,6 +224,7 @@ async function sendRequest<T>(
       method: options.method ?? 'GET',
       credentials: 'include',
       headers,
+      signal: options.signal,
       body:
         options.body === undefined
           ? undefined

@@ -83,10 +83,12 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateNickname(nickname: string) {
-    user.value = await apiRequest<AuthUser>('/users/me', {
+    const updated = await apiRequest<AuthUser>('/users/me', {
       method: 'PATCH',
       body: { nickname },
     })
+    // 기다리는 사이 세션이 끝났으면 늦은 응답이 지운 사용자를 되살리지 않게 한다.
+    if (user.value?.id === updated.id) user.value = updated
   }
 
   /** 비밀번호 변경. 성공하면 모든 세션이 폐기되므로(계약 D27) 추가 요청 없이 이 화면의 상태만 비운다. */
