@@ -109,7 +109,7 @@ const content = computed<{ title: string; sub: string; lines: DoneLine[]; action
 
 <template>
   <div class="done">
-    <div class="center">
+    <div class="center no-scrollbar">
       <span class="check"><AppIcon name="check" :size="34" :stroke-width="2.6" /></span>
       <h2>{{ content.title }}</h2>
       <p class="sub">{{ content.sub }}</p>
@@ -146,13 +146,24 @@ const content = computed<{ title: string; sub: string; lines: DoneLine[]; action
 }
 .center {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   padding: 24px;
   gap: 10px;
   text-align: center;
+}
+.center > * {
+  flex-shrink: 0;
+}
+/* 남는 자리가 있을 때만 가운데에 둔다. justify-content: center는 내용이 넘치면 위쪽이 잘려 스크롤로도 볼 수 없다 */
+.center > :first-child {
+  margin-top: auto;
+}
+.center > :last-child {
+  margin-bottom: auto;
 }
 .check {
   width: 72px;
@@ -198,6 +209,15 @@ h2 {
 }
 .line b {
   text-align: right;
+}
+/* 200% 확대: 이름과 값이 한 줄에 안 들어가면 값을 아래로 내려 금액이 숫자 중간에서 끊기지 않게 한다 */
+@media (max-width: 279px) {
+  .line {
+    flex-wrap: wrap;
+  }
+  .line b {
+    margin-left: auto;
+  }
 }
 .actions {
   flex: none;
