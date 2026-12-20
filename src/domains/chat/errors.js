@@ -37,6 +37,18 @@ export function questionOutcome(error) {
   return error.status === 429 ? 'rejected' : 'finished'
 }
 
+/**
+ * 404가 무엇이 없다는 뜻인지. 서버가 알려 주지 않으면 `unknown`, 404가 아니면 null.
+ * @param {unknown} error
+ * @returns {'conversation' | 'trip' | 'unknown' | null}
+ */
+export function missingTarget(error) {
+  if (!(error instanceof ApiError) || error.status !== 404) return null
+  const fields = error.fieldErrors()
+  if ('conversationId' in fields) return 'conversation'
+  return 'tripId' in fields ? 'trip' : 'unknown'
+}
+
 /** @type {Record<string, string>} */
 const QUESTION_ERROR_TEXT = {
   NETWORK_ERROR: '연결이 끊겨 답을 받지 못했어요. 다시 시도하면 같은 질문의 답을 이어서 확인해요.',
@@ -64,6 +76,9 @@ export function questionErrorText(error) {
       if (code === 'SIZE') return '질문이 너무 길어요. 짧게 고쳐서 다시 물어봐 주세요.'
       if (code === 'NOT_BLANK') return '질문을 입력해 주세요.'
     }
+    const missing = missingTarget(error)
+    if (missing === 'conversation') return '대화가 지워져서 이 질문의 답은 남지 않았어요. 다시 시도하면 새 대화로 물어요.'
+    if (missing === 'trip') return '고른 여행이 지워졌어요. 위에서 여행을 다시 고른 뒤 다시 시도해 주세요.'
     if (error.code in QUESTION_ERROR_TEXT) return QUESTION_ERROR_TEXT[error.code]
   }
   return '답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요.'

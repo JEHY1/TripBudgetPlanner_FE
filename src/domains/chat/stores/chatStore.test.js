@@ -22,6 +22,8 @@ let chat
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const networkError = () => Promise.reject(new TypeError('Failed to fetch'))
+const conversationGone = () =>
+  problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] })
 const stored = () => JSON.parse(sessionStorage.getItem(PENDING_QUESTION_KEY) ?? 'null')
 
 function signIn(id = 'user-a') {
@@ -232,18 +234,44 @@ describe('재전송', () => {
     expect([sent[1].key, sent[1].body]).toEqual([sent[0].key, sent[0].body])
   })
 
-  it('대화가 없어져 404면 질문을 새 대화로 옮겨 새 키로 묻는다', async () => {
+  it.each([
+    ['서버가 대화라고 알려 주면 바로', { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] }, true],
+    ['알려 주지 않으면 대화를 확인한 뒤', {}, false],
+  ])('대화가 없어져 404면 %s 질문을 새 대화로 옮겨 새 키로 묻는다', async (_name, extra, told) => {
     routes['GET /chat/conversations/c-1/messages'] = () => json({ items: [], nextCursor: null })
     await chat.openConversation(chatConversation('c-1'))
     delete routes['GET /chat/conversations/c-1/messages']
-    answers = [() => problem(404, 'RESOURCE_NOT_FOUND'), () => chatAnswer('c-2', chatMessage('m-1'))]
+    calls = []
+    answers = [() => problem(404, 'RESOURCE_NOT_FOUND', {}, extra), () => chatAnswer('c-2', chatMessage('m-1'))]
     chat.ask('질문')
     await tick()
     expect(chat.pendingHere).toBe(true)
+    expect(chat.pending.deleted).toBe(told)
+    expect(calls.some((call) => call.startsWith('GET /chat/conversations/c-1/messages'))).toBe(!told)
     chat.retryQuestion()
     await tick()
     expect(JSON.parse(sent[1].body).conversationId).toBeNull()
+    expect(sent[1].key).not.toBe(sent[0].key)
     expect(chat.thread.conversation.id).toBe('c-2')
+  })
+
+  it('여행이 없어져 404면 대화는 두고, 사용자가 여행을 다시 고를 때까지 다른 여행으로 묻지 않는다', async () => {
+    routes['GET /chat/conversations/c-1/messages'] = () => json({ items: [], nextCursor: null })
+    routes['GET /trips'] = () => json([tripWorkspace('t-2').trip])
+    await chat.openConversation(chatConversation('c-1'))
+    answers = [
+      () => problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'tripId', code: 'NOT_FOUND' }] }),
+      () => chatAnswer('c-1', chatMessage('m-1')),
+    ]
+    chat.ask('질문')
+    await tick()
+    expect(calls.some((call) => call.startsWith('GET /trips?'))).toBe(true)
+    expect(chat.selectedTrip).toBeNull()
+    expect(chat.pending).toMatchObject({ deleted: false, body: { conversationId: 'c-1' } })
+    expect(chat.pending.errorText).toContain('여행을 다시 고른 뒤')
+    chat.retryQuestion()
+    await tick()
+    expect(JSON.parse(sent[1].body)).toEqual({ conversationId: 'c-1', tripId: null, message: '질문' })
   })
 })
 
@@ -348,18 +376,57 @@ describe('기다리는 동안 다른 대화를 열거나 지운 경우', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('모두 지워도 아직 대화가 없는 새 질문은 기다려 새 대화로 보여 준다', async () => {
+  it('모두 지우면 아직 대화가 없는 첫 질문도 끝내고, 뒤이어 온 404를 오류로 보여 주지 않는다', async () => {
     const late = deferred()
     await chat.loadConversations()
-    answers = [() => late.promise]
+    answers = [() => late.promise, () => chatAnswer('c-9', chatMessage('m-9'))]
     chat.ask('질문')
     await tick()
     await chat.removeAllConversations()
     expect(chat.conversations).toEqual([])
-    late.resolve(chatAnswer('c-9', chatMessage('m-9')))
+    expect(stored()).toBeNull()
+    late.resolve(conversationGone())
+    await tick(60_000)
+    expect(chat.pending).toBeNull()
+    expect(sent).toHaveLength(1)
+    expect(chat.ask('다음 질문')).toBe(true)
     await tick()
-    expect(chat.conversations.map((item) => item.id)).toEqual(['c-9'])
+    expect(sent[1].key).not.toBe(sent[0].key)
     expect(chat.thread.messages.map((item) => item.id)).toEqual(['m-9'])
+  })
+
+  it.each([
+    ['하나', 'DELETE /chat/conversations/c-1', () => chat.removeConversation('c-1')],
+    ['모두', 'DELETE /chat/conversations', () => chat.removeAllConversations()],
+  ])('%s 지우는 응답보다 질문의 404가 먼저 와도 질문을 남기지 않는다', async (_name, route, remove) => {
+    const answer = deferred()
+    const deleted = deferred()
+    routes[route] = () => deleted.promise
+    await chat.openConversation(chatConversation('c-1'))
+    answers = [() => answer.promise]
+    chat.ask('질문')
+    await tick()
+    const removing = remove()
+    answer.resolve(conversationGone())
+    await tick()
+    deleted.resolve(new Response(null, { status: 204 }))
+    await removing
+    expect(chat.pending).toBeNull()
+    expect(chat.thread).toMatchObject({ conversation: null, messages: [] })
+  })
+
+  it('다른 곳에서 지워 첫 질문이 404면 지워졌다고 알리고 새 키로 다시 물을 수 있다', async () => {
+    answers = [networkError, conversationGone, () => chatAnswer('c-9', chatMessage('m-9'))]
+    chat.ask('질문')
+    await tick(RESEND_DELAYS_MS[0])
+    expect(chat.pending).toMatchObject({ phase: 'failed', deleted: true, uncertain: false })
+    expect(chat.pending.errorText).toContain('대화가 지워져서')
+    expect(stored()).toBeNull()
+    chat.retryQuestion()
+    await tick()
+    expect(sent[1].key).toBe(sent[0].key)
+    expect(sent[2].key).not.toBe(sent[0].key)
+    expect(chat.pending).toBeNull()
   })
 
   it('지우기 전에 보낸 목록 응답이 지운 대화를 되살리지 않는다', async () => {
@@ -516,6 +583,16 @@ describe('장소 담기', () => {
     await chat.savePlace('a-1')
     expect(keys[1]).toBe(keys[0])
     expect(keys[2]).not.toBe(keys[1])
+  })
+
+  it('여행이 지워져 담지 못하면 알리고, 앱이 고른 다른 여행에는 담지 않는다', async () => {
+    onAdd(() => problem(404, 'RESOURCE_NOT_FOUND'))
+    routes['GET /trips'] = () => json([tripWorkspace('t-2').trip])
+    await chat.savePlace('a-1')
+    expect(chat.selectedTrip).toBeNull()
+    expect(chat.placeState('a-1')).toEqual({ state: 'ready', error: '고른 여행이 지워졌어요. 담을 여행을 다시 골라 주세요.' })
+    expect(await chat.savePlace('a-1')).toBe(false)
+    expect(keys).toHaveLength(1)
   })
 
   it('결산이 끝난 여행에는 보내지 않고, 그 사이 결산됐으면 쉬운 말로 알린다', async () => {

@@ -36,8 +36,8 @@ onBeforeUnmount(() => clearTimeout(timer))
       <span v-else-if="slow">조금 더 걸리고 있어요. 길면 1분쯤 걸려요.</span>
       <span v-else>답을 찾고 있어요.</span>
     </div>
-    <div v-else class="failed">
-      <p role="alert">{{ question.errorText }}</p>
+    <div v-else class="failed" :class="{ calm: question.deleted }">
+      <p :role="question.deleted ? 'status' : 'alert'">{{ question.errorText }}</p>
       <div class="actions">
         <button type="button" class="retry" :disabled="question.retryBlocked" @click="emit('retry')">다시 시도</button>
         <button type="button" @click="emit('edit')">질문 고치기</button>
@@ -121,6 +121,10 @@ onBeforeUnmount(() => clearTimeout(timer))
   font-size: 13px;
   line-height: 1.55;
 }
+.failed.calm {
+  background: var(--color-surface);
+  color: var(--color-text-body);
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -139,6 +143,9 @@ onBeforeUnmount(() => clearTimeout(timer))
 .actions .retry {
   background: var(--color-danger);
   color: #fff;
+}
+.calm .retry {
+  background: var(--color-brand);
 }
 .actions button:disabled {
   opacity: 0.5;

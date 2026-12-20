@@ -61,13 +61,10 @@ const deleting = ref(false)
 const deleteError = ref(/** @type {string | null} */ (null))
 const list = ref(/** @type {HTMLElement | null} */ (null))
 
-/** 지우면 답을 받지 못하게 되는 질문이 있는지 */
-const cancelsQuestion = computed(() => {
-  const asked = pending.value?.body.conversationId
-  return !!asked && (target.value === 'all' || asked === target.value?.id)
-})
-/** 모두 지워도 남는, 새 대화의 첫 질문이 있는지 */
-const keepsQuestion = computed(() => target.value === 'all' && !!pending.value && !pending.value.body.conversationId)
+/** 함께 지워지는, 아직 답을 받지 못한 질문이 있는지. 모두 지우면 아직 대화가 없는 첫 질문도 지워진다. */
+const cancelsQuestion = computed(
+  () => !!pending.value && (target.value === 'all' || pending.value.body.conversationId === target.value?.id),
+)
 
 /** @param {any} next */
 function askDelete(next) {
@@ -151,8 +148,7 @@ async function confirmDelete() {
     >
       <p v-if="target !== 'all'" class="target">{{ target.title }}</p>
       <p>오늘 쓴 질문 횟수는 돌아오지 않아요. 여행에 담은 장소는 그대로 있어요.</p>
-      <p v-if="cancelsQuestion">이 대화에서 기다리는 질문의 답도 받을 수 없어요.</p>
-      <p v-if="keepsQuestion">지금 답을 기다리는 새 질문은 지워지지 않고 새 대화로 남을 수 있어요.</p>
+      <p v-if="cancelsQuestion">아직 답을 받지 못한 질문도 함께 지워져서, 그 답은 볼 수 없어요.</p>
     </ConfirmSheet>
   </FullScreenLayout>
 </template>

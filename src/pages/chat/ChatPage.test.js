@@ -394,4 +394,37 @@ describe('지난 대화', () => {
     expect(root().textContent).toContain('아직 나눈 대화가 없어요.')
     expect(root().querySelector('.list').contains(document.activeElement)).toBe(true)
   })
+
+  it('답을 기다리는 첫 질문이 있으면 모두 지울 때 함께 지워진다고 알리고, 돌아온 화면에 오류를 남기지 않는다', async () => {
+    let finish = () => undefined
+    routes['GET /chat/conversations'] = () => json({ items: [chatConversation('c-1')], nextCursor: null })
+    routes['DELETE /chat/conversations'] = () => new Response(null, { status: 204 })
+    routes['POST /chat/messages'] = () => new Promise((resolve) => (finish = resolve))
+    await open('/chat')
+    button(root(), '예산은 어떻게 정해요?').click()
+    await settle()
+    root().querySelector('[aria-label="지난 대화"]').click()
+    await settle()
+    button(root(), '모두 지우기').click()
+    await settle()
+    expect(overlay().textContent).toContain('아직 답을 받지 못한 질문도 함께 지워져서')
+    button(overlay(), '모두 지우기').click()
+    await settle()
+    finish(problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] }))
+    root().querySelector('[aria-label="뒤로"]').click()
+    await settle()
+    expect(composer()).not.toBeNull()
+    expect(root().querySelector('[role="alert"]')).toBeNull()
+    expect(root().querySelector('.pending')).toBeNull()
+  })
+
+  it('다른 곳에서 대화를 지워 답이 없으면 오류가 아닌 안내로 보여 준다', async () => {
+    routes['POST /chat/messages'] = () =>
+      problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] })
+    await open('/chat')
+    button(root(), '예산은 어떻게 정해요?').click()
+    await settle()
+    expect(root().querySelector('.pending [role="status"]').textContent).toContain('대화가 지워져서')
+    expect(root().querySelector('.pending [role="alert"]')).toBeNull()
+  })
 })
