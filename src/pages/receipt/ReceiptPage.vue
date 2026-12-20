@@ -532,14 +532,14 @@ const closedText = computed(() => {
     <!-- 뒤로가기는 영수증을 지우지 않는다. 확정 전 영수증은 서버 영수증 목록으로 이 화면과 내역 화면에서 이어서 확인할 수 있다. -->
     <SubPageHeader title="영수증으로 기록" @back="leave" />
 
-    <div v-if="trip.status === 'COMPLETED'" class="center">
+    <div v-if="trip.status === 'COMPLETED'" class="center no-scrollbar">
       <h2>완료한 여행이에요</h2>
       <p>완료한 여행에는 영수증을 올릴 수 없어요.</p>
       <button type="button" class="secondary" @click="leave">돌아가기</button>
     </div>
 
     <!-- 1. 사진 고르기 -->
-    <div v-else-if="phase === 'pick' || phase === 'uploading'" class="center">
+    <div v-else-if="phase === 'pick' || phase === 'uploading'" class="center no-scrollbar">
       <h2>영수증 사진을 올려 주세요</h2>
       <p>금액·날짜·상호를 읽어 드려요. 저장 전에 직접 확인할 수 있어요.</p>
       <label class="primary file" :class="{ disabled: busy }">
@@ -575,7 +575,7 @@ const closedText = computed(() => {
     </div>
 
     <!-- 2. OCR 대기 -->
-    <div v-else-if="phase === 'processing'" class="center">
+    <div v-else-if="phase === 'processing'" class="center no-scrollbar">
       <span class="spinner" aria-hidden="true" />
       <h2>영수증을 읽고 있어요</h2>
       <p>보통 몇 초면 끝나요.</p>
@@ -583,7 +583,7 @@ const closedText = computed(() => {
     </div>
 
     <!-- 3. 실패 -->
-    <div v-else-if="phase === 'failed'" class="center">
+    <div v-else-if="phase === 'failed'" class="center no-scrollbar">
       <!-- 상태 확인이나 재시도 요청이 실패했으면 그 이유(error)를 먼저 보여 준다. -->
       <h2>{{ (!error && failureGuide?.title) || '영수증을 읽지 못했어요' }}</h2>
       <p>{{ error ?? failureGuide?.text }}</p>
@@ -698,7 +698,7 @@ const closedText = computed(() => {
     </template>
 
     <!-- 5. 종료/오류 -->
-    <div v-else class="center">
+    <div v-else class="center no-scrollbar">
       <h2>{{ phase === 'loadError' ? '영수증을 불러오지 못했어요' : closedText }}</h2>
       <button type="button" class="secondary" @click="router.replace('/history')">내역 보기</button>
       <button type="button" class="link" @click="router.replace('/receipt')">새 영수증 올리기</button>
@@ -754,12 +754,23 @@ const closedText = computed(() => {
 }
 .center {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 12px;
-  padding: 24px;
+  padding: 24px 24px max(24px, var(--safe-bottom));
   text-align: center;
+}
+.center > * {
+  flex-shrink: 0;
+}
+/* 남는 자리가 있을 때만 가운데에 둔다. justify-content: center는 내용이 넘치면 위쪽이 잘려 스크롤로도 볼 수 없다 */
+.center > :first-child {
+  margin-top: auto;
+}
+.center > :last-child {
+  margin-bottom: auto;
 }
 .center h2 {
   font-size: 20px;
