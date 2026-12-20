@@ -42,7 +42,9 @@ function editTrip(id: string) {
   router.push({ name: 'edit-trip', params: { tripId: id } })
 }
 
-const showPlanBar = computed(() => activeKey.value === 'explore' && current.value.places.length > 0 && !sheet.value)
+/* 아래 여백은 시트를 열어도 그대로 둔다. 바꾸면 긴 목록 전체를 다시 배치하고, 맨 아래에서는 스크롤 위치가 밀린다. */
+const hasPlanBar = computed(() => activeKey.value === 'explore' && current.value.places.length > 0)
+const showPlanBar = computed(() => hasPlanBar.value && !sheet.value)
 
 /* 탭 전환 시 스크롤 위치 초기화 */
 const scrollRef = ref<HTMLElement | null>(null)
@@ -54,7 +56,7 @@ watch(
 
 <template>
   <div class="tab-layout">
-    <div ref="scrollRef" class="scroll no-scrollbar" :class="{ 'with-plan-bar': showPlanBar }">
+    <div ref="scrollRef" class="scroll no-scrollbar" :class="{ 'with-plan-bar': hasPlanBar }">
       <AppTopBar
         :title="trip.name"
         @title-click="router.push({ query: { sheet: 'trips' } })"

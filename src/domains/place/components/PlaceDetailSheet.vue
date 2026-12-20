@@ -58,36 +58,50 @@ let addIdempotency: { attractionId: string; plannedCost: number | null; key: str
 
 const displayedAttraction = computed(() => saved.value?.attraction ?? attraction.value)
 
+/** 시트를 연 차례. 늦게 온 이전 장소의 응답이 지금 장소를 덮어쓰지 않게 한다. */
+let loadSequence = 0
+
 /**
  * 담은 장소는 서버 스냅샷(name/address/imageUrl)을 그대로 보여 주고 관광지 상세를 다시 조회하지 않는다.
  * 원본 관광지가 비활성(404)이어도 담은 장소는 그대로 남는다(D14).
+ * 탐색 목록에서 받은 관광지는 응답을 기다리지 않고 먼저 보여 주고, 상세 응답이 오면 바꾼다.
  */
 async function loadAttraction() {
+  const sequence = ++loadSequence
   unavailable.value = false
+  error.value = null
   if (saved.value) {
     attraction.value = saved.value.attraction
     visitedOn.value = saved.value.visitedOn ?? ''
+    loading.value = false
     return
   }
-  loading.value = true
-  error.value = null
   const attractionId = props.attractionId
+  const listed = catalog.listedAttraction(attractionId)
+  // 다른 장소의 정보가 잠깐이라도 보이지 않게 먼저 비우거나 목록의 값으로 바꾼다.
+  attraction.value = listed ? toAttraction(listed, tripStore.regions, tripStore.attractionTypes) : null
+  loading.value = !listed
   try {
-    attraction.value = toAttraction(await getAttraction(attractionId), tripStore.regions, tripStore.attractionTypes)
+    const found = await getAttraction(attractionId)
+    if (sequence !== loadSequence) return
+    attraction.value = toAttraction(found, tripStore.regions, tripStore.attractionTypes)
   } catch (cause) {
+    if (isAttractionGoneError(cause)) catalog.markUnavailable(attractionId)
+    if (sequence !== loadSequence) return
     if (isAttractionGoneError(cause)) {
       attraction.value = null
       unavailable.value = true
       error.value = ATTRACTION_UNAVAILABLE_MESSAGE
-      catalog.markUnavailable(attractionId)
       return
     }
     error.value =
       cause instanceof ApiError && cause.status === 401
         ? '로그인이 만료됐어요. 다시 로그인해 주세요.'
-        : '장소 정보를 불러오지 못했어요.'
+        : attraction.value
+          ? '최신 장소 정보를 확인하지 못했어요. 목록에서 받은 정보를 보여 드려요.'
+          : '장소 정보를 불러오지 못했어요.'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

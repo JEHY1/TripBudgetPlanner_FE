@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { getAttraction } from '@/domains/trip/api'
+import { getAttraction, type AttractionDto } from '@/domains/trip/api'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 
 /**
@@ -11,7 +11,21 @@ export const useAttractionCatalogStore = defineStore('attractionCatalog', () => 
   const unavailableIds = ref<ReadonlySet<string>>(new Set())
   const revision = ref(0)
 
+  /** 탐색 목록에서 받은 관광지. 상세 시트가 응답을 기다리지 않고 먼저 그린다(반응형 아님). */
+  const listed = new Map<string, AttractionDto>()
+
+  /** 목록 응답을 기억한다. 상세 응답은 목록과 같은 모양(`Attraction`)이다. */
+  function rememberListed(items: readonly AttractionDto[]) {
+    for (const item of items) listed.set(item.id, item)
+  }
+
+  /** 목록에서 받은 관광지. 없거나 비활성(404)으로 표시됐으면 undefined */
+  function listedAttraction(attractionId: string): AttractionDto | undefined {
+    return unavailableIds.value.has(attractionId) ? undefined : listed.get(attractionId)
+  }
+
   function markUnavailable(attractionId: string) {
+    listed.delete(attractionId)
     unavailableIds.value = new Set([...unavailableIds.value, attractionId])
     revision.value += 1
   }
@@ -47,5 +61,5 @@ export const useAttractionCatalogStore = defineStore('attractionCatalog', () => 
     }
   }
 
-  return { unavailableIds, revision, markUnavailable, isUnavailable, syncWithResults, typeCodeOf }
+  return { unavailableIds, revision, rememberListed, listedAttraction, markUnavailable, isUnavailable, syncWithResults, typeCodeOf }
 })
