@@ -53,6 +53,7 @@ export function useAttractionSearch(regionId: Ref<string>, typeId: Ref<string>, 
       keyword: keyword.value.trim() || undefined,
       page,
     })
+    catalog.rememberListed(response.items)
     if (requestId !== sequence) return null
     // 404 표시 뒤에 시작한 검색 결과만 '다시 제공됨'의 근거로 쓴다.
     if (catalogRevision === catalog.revision) catalog.syncWithResults(response.items.map((dto) => dto.id))

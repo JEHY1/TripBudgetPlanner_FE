@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ExplorePage from './ExplorePage.vue'
 import exploreSource from './ExplorePage.vue?raw'
+import tabLayoutSource from '@/app/layouts/TabLayout.vue?raw'
+import { useAttractionCatalogStore } from '@/domains/place/stores/attractionCatalogStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { button, createTestRouter, json, mountPages, settle, type, usePinia } from '@/test/mountPage'
 
@@ -149,5 +151,14 @@ describe('탐색 목록', () => {
     expect(style('.regions')).toContain('overflow-x: auto')
     expect(style('.region')).toContain('flex: none')
     expect(style('.region')).toContain('white-space: nowrap')
+  })
+
+  it('받은 목록을 상세 시트가 바로 쓸 수 있게 기억한다', async () => {
+    await open()
+    expect(useAttractionCatalogStore().listedAttraction('a-1')?.name).toBe('장소 1')
+  })
+
+  it('시트를 열어도 목록 아래 여백을 바꾸지 않는다(긴 목록 전체를 다시 배치하지 않고, 맨 아래 스크롤 위치도 그대로)', () => {
+    expect(tabLayoutSource).toContain("'with-plan-bar': hasPlanBar")
   })
 })

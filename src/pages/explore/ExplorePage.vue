@@ -11,6 +11,7 @@ import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { shortRegionName } from '@/domains/place/regionName'
 import { useAttractionSearch } from './composables/useAttractionSearch'
+import { useCoastingTap } from './composables/useCoastingTap'
 
 const router = useRouter()
 const tripStore = useTripStore()
@@ -54,6 +55,10 @@ watch(
   },
   { flush: 'post' },
 )
+
+/* 관성 스크롤 중의 누름도 담기 버튼으로 받는다(Chrome은 스크롤만 멈추고 click을 보내지 않는다). */
+const list = ref<HTMLElement | null>(null)
+useCoastingTap(list, '.add')
 
 function retryAttractionTypes() {
   void tripStore.loadAttractionTypes(true).catch(() => undefined)
@@ -135,7 +140,7 @@ async function retryRegions() {
       <button type="button" @click="retryAttractionTypes">다시 시도</button>
     </p>
 
-    <div class="list">
+    <div ref="list" class="list">
       <div class="list-head">
         <span v-if="total !== null" class="count">{{ total.toLocaleString('ko-KR') }}곳</span>
         <TourApiAttribution v-if="results.length" />
