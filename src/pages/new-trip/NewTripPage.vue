@@ -6,6 +6,7 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import AmountEntryLayout from '@/shared/components/form/AmountEntryLayout.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
+import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
@@ -62,7 +63,7 @@ const untouched = JSON.stringify(inputs())
 const isDirty = () => JSON.stringify(inputs()) !== untouched
 /** 여행이 하나도 없으면 다른 화면으로 가도 라우터가 이 화면으로 돌려보내 내용이 그대로 남는다. */
 const staysHere = (name: unknown) =>
-  tripStore.initialized && tripStore.trips.length === 0 && name !== 'account' && name !== 'notifications'
+  tripStore.initialized && tripStore.trips.length === 0 && !['account', 'notifications', 'chat'].includes(String(name))
 const leaving = useLeaveConfirm((to) => isDirty() && !staysHere(to.name))
 
 /* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
@@ -311,6 +312,8 @@ function markBudgetUndecided() {
           <button type="button" :disabled="regionsLoading" @click="retryRegions">다시 시도</button>
         </p>
       </div>
+      <!-- 여행이 하나도 없으면 홈에 갈 수 없으므로 여기서도 들어갈 수 있게 한다 -->
+      <ChatEntryCard v-if="tripStore.initialized && !tripStore.trips.length" class="chat-entry" />
     </div>
 
     <div v-else-if="step === 2" class="body">
@@ -406,6 +409,9 @@ h2 {
   font-weight: 600;
   outline: none;
   color: var(--color-text);
+}
+.chat-entry {
+  background: var(--color-bg);
 }
 .regions {
   display: flex;

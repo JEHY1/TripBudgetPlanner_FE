@@ -22,6 +22,7 @@ import {
   ATTRACTION_UNAVAILABLE_MESSAGE,
   classifyAddPlaceNotFound,
   isAttractionGoneError,
+  placeErrorText,
 } from '../unavailable'
 
 const COST_PRESETS: Array<{ label: string; value: number | null }> = [
@@ -119,20 +120,6 @@ function onCustomInput(e: Event) {
   plannedCost.value = digits ? value : null
 }
 const isPreset = (value: number | null) => !customInput.value && plannedCost.value === value
-
-/** 장소 쓰기 오류 안내. 분기는 Problem `code`로만 한다. */
-function placeErrorText(cause: unknown, fallback: string) {
-  if (!(cause instanceof ApiError)) return fallback
-  if (cause.code === 'TRIP_COMPLETED') return '완료한 여행은 수정할 수 없어요. 리포트에서 여행을 다시 시작해 주세요.'
-  // 412: 스토어가 최신 여행·장소를 다시 불러온 뒤이므로 다시 누르면 새 version으로 보낸다.
-  if (cause.status === 412 || cause.code === 'VERSION_CONFLICT') return '여행 정보가 다른 곳에서 바뀌어 최신 정보를 다시 불러왔어요. 확인한 뒤 다시 시도해 주세요.'
-  // 428/400 INVALID_IF_MATCH: If-Match 누락·형식 오류(구현 오류). 다시 불러온 뒤 재시도하도록 안내한다.
-  if (cause.status === 428 || cause.code === 'INVALID_IF_MATCH') return '여행 정보를 확인하지 못했어요. 화면을 새로고침한 뒤 다시 시도해 주세요.'
-  if (cause.status === 404) return '여행이나 장소를 찾을 수 없어요. 목록을 새로고침했어요.'
-  if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없어요. 다시 시도해 주세요.'
-  if (cause.code === 'IDEMPOTENCY_IN_PROGRESS') return '이전 요청을 처리하고 있어요. 잠시 뒤 다시 시도해 주세요.'
-  return fallback
-}
 
 async function addToTrip() {
   const item = displayedAttraction.value

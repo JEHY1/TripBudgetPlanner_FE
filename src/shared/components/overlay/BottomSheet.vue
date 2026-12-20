@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 
 defineProps<{
@@ -8,17 +8,45 @@ defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 
+const sheet = ref<HTMLElement | null>(null)
+/** 시트를 연 요소. 닫으면 초점을 여기로 되돌린다. */
+let opener: HTMLElement | null = null
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
+
+/** Tab 초점이 시트 밖으로 나가지 않게 처음과 끝을 잇는다. */
+function keepFocusInside(e: KeyboardEvent) {
+  const root = sheet.value
+  if (!root) return
+  const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
+  const active = document.activeElement
+  const inside = root.contains(active)
+  const edge = e.shiftKey ? items[0] : items[items.length - 1]
+  if (inside && active !== edge && !(e.shiftKey && active === root)) return
+  e.preventDefault()
+  ;(e.shiftKey ? items[items.length - 1] : items[0])?.focus()
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
+  else if (e.key === 'Tab') keepFocusInside(e)
 }
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  await nextTick()
+  if (sheet.value && !sheet.value.contains(document.activeElement)) sheet.value.focus({ preventScroll: true })
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (opener?.isConnected) opener.focus({ preventScroll: true })
+})
 </script>
 
 <template>
   <Teleport defer to="#overlay-root">
   <div class="backdrop" @click="emit('close')" />
-  <section class="sheet" role="dialog" aria-modal="true" :aria-label="title">
+  <section ref="sheet" class="sheet" tabindex="-1" role="dialog" aria-modal="true" :aria-label="title">
     <header class="head">
       <div class="titles">
         <h2>{{ title }}</h2>
@@ -59,6 +87,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 28px;
   animation: etUp 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   overflow: hidden;
+  outline: none;
 }
 .head {
   flex: none;

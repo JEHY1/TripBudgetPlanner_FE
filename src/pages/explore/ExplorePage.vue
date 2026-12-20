@@ -6,6 +6,7 @@ import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import AttractionCard from './components/AttractionCard.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
+import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { shortRegionName } from '@/domains/place/regionName'
@@ -165,6 +166,7 @@ async function retryRegions() {
         <b>찾는 장소가 보이지 않나요?</b>
         <p>검색어나 필터를 바꿔 보세요.</p>
       </div>
+      <ChatEntryCard v-if="total === 0" />
     </div>
   </div>
 </template>

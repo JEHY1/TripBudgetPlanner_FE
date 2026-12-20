@@ -287,6 +287,36 @@ export async function apiRequest<T>(
   return (await apiRequestWithMeta<T>(path, options)).data
 }
 
+/**
+ * `ms` 안에 끝나지 않으면 요청을 끊고 `TIMEOUT`으로 실패한다. 끊긴 뒤에는 다시 보내지 않는다.
+ * `outer`가 끊기면 이 요청도 바로 끊는다.
+ */
+export async function limitRequest<T>(
+  ms: number,
+  send: (signal: AbortSignal) => Promise<T>,
+  outer?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onOuterAbort: () => void = () => undefined
+  const stopped = new Promise<never>((_resolve, reject) => {
+    const stop = (code: string) => {
+      controller.abort()
+      reject(new ApiError(0, code))
+    }
+    onOuterAbort = () => stop('NETWORK_ERROR')
+    timer = setTimeout(() => stop('TIMEOUT'), ms)
+    if (outer?.aborted) onOuterAbort()
+    else outer?.addEventListener('abort', onOuterAbort)
+  })
+  try {
+    return await Promise.race([send(controller.signal), stopped])
+  } finally {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', onOuterAbort)
+  }
+}
+
 /** 만료된 액세스 토큰을 새로 받는다. 세션이 이미 끝났으면 null이며, 만료 안내 화면으로 보내지는 않는다. */
 export function renewAccessToken(): Promise<string | null> {
   return refreshAccessToken(false)

@@ -1,7 +1,8 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiError, apiRequest, apiRequestWithMeta, renewAccessToken } from '@/shared/api/client'
+import { ApiError, apiRequest, apiRequestWithMeta, limitRequest, renewAccessToken } from '@/shared/api/client'
 import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
+import { useChatStore } from '@/domains/chat/stores/chatStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAuthStore } from './authStore'
 import { useDraftStore } from './draftStore'
@@ -21,23 +22,6 @@ export const WITHDRAWAL_CHECK_LIMIT_MS = 15_000
  */
 export type WithdrawalOutcome = 'withdrawn' | 'active' | 'unknown'
 export type WithdrawalPhase = 'idle' | 'sending' | 'checking' | 'cleaning'
-
-/** `ms` 안에 끝나지 않으면 요청을 끊고 실패로 돌려준다. 끊긴 뒤에는 다시 보내지 않는다. */
-async function limitRequest<T>(ms: number, send: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      controller.abort()
-      reject(new ApiError(0, 'TIMEOUT'))
-    }, ms)
-  })
-  try {
-    return await Promise.race([send(controller.signal), timeout])
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 /** 탈퇴됐는지 알 수 없는 실패. 500은 서버가 모두 되돌린 것이지만 502·503·504는 프록시가 준 답일 수 있다. */
 function isResultUnknown(error: unknown) {
@@ -124,6 +108,7 @@ export const useWithdrawalStore = defineStore('withdrawal', () => {
     if (wasSignedIn || drafts.draft?.userId === userId) drafts.clear()
     if (wasSignedIn) auth.clearSession()
     useTripStore().forgetLocalData(userId)
+    useChatStore().forgetLocalData(userId)
     return wasSignedIn
   }
 

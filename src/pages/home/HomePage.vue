@@ -8,6 +8,7 @@ import QuickActions, { type QuickAction } from './components/QuickActions.vue'
 import SavedPlaceList from './components/SavedPlaceList.vue'
 import RecentExpenseList from './components/RecentExpenseList.vue'
 import TripStageCard from './components/TripStageCard.vue'
+import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
@@ -89,6 +90,8 @@ async function toggleVisited(placeId: string) {
     />
 
     <QuickActions :actions="visibleQuickActions" @select="onQuickAction" />
+
+    <ChatEntryCard />
 
     <SavedPlaceList
       :places="places"
