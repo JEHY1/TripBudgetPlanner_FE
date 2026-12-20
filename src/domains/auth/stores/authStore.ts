@@ -13,6 +13,7 @@ import {
   setAccessToken,
   type AuthUser,
 } from '@/shared/api/client'
+import { useChatStore } from '@/domains/chat/stores/chatStore'
 import { useDraftStore } from './draftStore'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -30,6 +31,7 @@ export const useAuthStore = defineStore('auth', () => {
     useTripStore().resetDemo()
     useNotificationStore().reset()
     useWebPushStore().reset()
+    useChatStore().reset()
   }
 
   async function initialize(): Promise<boolean> {
@@ -44,6 +46,7 @@ export const useAuthStore = defineStore('auth', () => {
           return false
         }
         useDraftStore().keepOnlyFor(restoredUser.id)
+        useChatStore().keepQuestionOnlyFor(restoredUser.id)
         user.value = restoredUser
         initializationError.value = null
         // 앱 시작: 권한이 있고 설정이 켜져 있으면 구독을 다시 등록한다(실패는 무시).
@@ -68,8 +71,10 @@ export const useAuthStore = defineStore('auth', () => {
       useTripStore().resetDemo()
       useNotificationStore().reset()
       useWebPushStore().reset()
+      useChatStore().reset()
     }
     useDraftStore().keepOnlyFor(result.user.id)
+    useChatStore().keepQuestionOnlyFor(result.user.id)
     setAccessToken(result.accessToken)
     user.value = result.user
     initialized.value = true
@@ -98,6 +103,7 @@ export const useAuthStore = defineStore('auth', () => {
       body: { currentPassword, newPassword },
     })
     useDraftStore().clear()
+    useChatStore().forgetQuestion()
     clearSession()
   }
 
@@ -148,6 +154,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
     } finally {
       useDraftStore().clear()
+      useChatStore().forgetQuestion()
       clearSession()
       signingOut.value = false
     }

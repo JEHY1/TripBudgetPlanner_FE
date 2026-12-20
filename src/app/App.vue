@@ -15,7 +15,7 @@ const trips = useTripStore()
 const showTripGate = computed(
   () =>
     auth.isAuthenticated &&
-    !['login', 'register', 'new-trip', 'account'].includes(String(route.name)) &&
+    !['login', 'register', 'new-trip', 'account', 'chat', 'chat-history'].includes(String(route.name)) &&
     (trips.loading || !!trips.loadError),
 )
 
