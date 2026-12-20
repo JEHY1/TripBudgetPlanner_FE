@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
-import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
+import AmountEntryLayout from '@/shared/components/form/AmountEntryLayout.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
@@ -325,31 +325,26 @@ function markBudgetUndecided() {
       </p>
     </div>
 
-    <template v-else-if="!editing">
-      <div class="body budget">
-        <h2>전체 예산은<br />얼마로 할까요?</h2>
-        <div class="amount" :class="{ empty: !budgetSet }">{{ budgetSet ? budget.text.value : '미정' }}</div>
-        <p class="hint">예산 없이도 소비를 기록할 수 있어요.</p>
-        <button type="button" class="undecided" :class="{ selected: !budgetSet }" @click="markBudgetUndecided">
-          예산 미정
+    <AmountEntryLayout v-else class="budget-entry" :disabled="pending" @press="onBudgetPress">
+      <h2>전체 예산은<br />얼마로 할까요?</h2>
+      <div class="amount" :class="{ empty: !budgetSet }">{{ budgetSet ? budget.text.value : '미정' }}</div>
+      <p class="hint">예산 없이도 소비를 기록할 수 있어요.</p>
+      <button type="button" class="undecided" :class="{ selected: !budgetSet }" @click="markBudgetUndecided">
+        예산 미정
+      </button>
+      <template #footer>
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <button type="button" class="primary" :disabled="pending || regionsLoading" @click="next">여행 만들기</button>
+        <button v-if="budgetSet" type="button" class="skip" :disabled="pending" @click="markBudgetUndecided">
+          나중에 정할게요
         </button>
-      </div>
-      <NumberKeypad class="keypad" :disabled="pending" @press="onBudgetPress" />
-    </template>
+      </template>
+    </AmountEntryLayout>
 
-    <div class="bottom">
+    <div v-if="step < 3" class="bottom">
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button type="button" class="primary" :disabled="pending || regionsLoading" @click="next">
-        {{ step === totalSteps ? (editing ? '수정 저장' : '여행 만들기') : '다음' }}
-      </button>
-      <button
-        v-if="!editing && step === totalSteps && budgetSet"
-        type="button"
-        class="skip"
-        :disabled="pending"
-        @click="markBudgetUndecided"
-      >
-        나중에 정할게요
+        {{ step === totalSteps ? '수정 저장' : '다음' }}
       </button>
     </div>
     <LeaveConfirmSheet v-if="leaving.asking.value" @leave="leaving.confirmLeave" @stay="leaving.stay" />
@@ -384,9 +379,8 @@ function markBudgetUndecided() {
   flex-direction: column;
   gap: 28px;
 }
-.body.budget {
-  gap: 0;
-  overflow: visible;
+.budget-entry {
+  --entry-top: 16px;
 }
 h2 {
   font-size: 24px;
@@ -466,7 +460,7 @@ h2 {
 }
 
 .amount {
-  font-size: 36px;
+  font-size: min(36px, 12vw);
   font-weight: 800;
   letter-spacing: -1.3px;
   margin-top: 20px;
@@ -505,11 +499,6 @@ h2 {
   color: var(--color-brand);
   font-weight: 700;
 }
-.keypad {
-  flex: none;
-  padding: 0 8px;
-}
-
 .bottom {
   flex: none;
   padding: 8px 16px calc(12px + var(--safe-bottom));

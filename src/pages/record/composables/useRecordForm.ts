@@ -5,6 +5,7 @@ import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { commonKeyOf } from '@/domains/expense/composables/useExpenseRows'
+import { useExpenseCategory } from '@/domains/expense/composables/useExpenseCategory'
 import { COMMON_COSTS, COMMON_COST_ORDER } from '@/domains/expense/constants'
 import type { CommonCostKey, ExpenseCategory } from '@/domains/expense/types'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
@@ -25,6 +26,8 @@ export interface RecordDraft {
   amount: number
   target: RecordTarget | null
   category: ExpenseCategory
+  /** 직접 고른 유형. 고르지 않았으면 null, 이 값이 생기기 전에 보관한 내용에는 없다. */
+  chosenCategory?: ExpenseCategory | null
   date: string
   memo: string
   idempotency: IdempotencyKeySnapshot
@@ -37,12 +40,6 @@ export interface TargetOption {
   sub: string
   img: string | null
   icon: IconName
-}
-
-const COMMON_DEFAULT_CATEGORY: Record<CommonCostKey, ExpenseCategory> = {
-  transport: 'transport',
-  lodging: 'lodging',
-  etc: 'etc',
 }
 
 /** 소비 기록(신규/수정) 폼 상태 */
@@ -71,7 +68,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   }
 
   const target = ref<RecordTarget | null>(initialTarget())
-  const category = ref<ExpenseCategory>(editingExpense?.category ?? (target.value?.kind === 'common' ? COMMON_DEFAULT_CATEGORY[target.value.id] : 'admission'))
+  const categoryChoice = useExpenseCategory('admission', editingExpense?.category ?? null)
+  const { category } = categoryChoice
   const date = ref(editingExpense?.spentOn ?? today)
   const memo = ref(editingExpense?.memo ?? '')
 
@@ -102,11 +100,14 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     target.value?.kind === 'place' ? places.value.find((p) => p.id === target.value?.id) : undefined,
   )
 
+  const attractionIdOf = (placeId: string) => places.value.find((p) => p.id === placeId)?.attractionId ?? null
+
   function selectTarget(t: RecordTarget) {
     target.value = t
-    if (t.kind === 'common') category.value = COMMON_DEFAULT_CATEGORY[t.id]
-    else if (['transport', 'lodging'].includes(category.value)) category.value = 'admission'
+    categoryChoice.followTarget(t.kind === 'common' ? t : { kind: 'place', attractionId: attractionIdOf(t.id) })
   }
+  // 장소에서 바로 들어온 새 기록도 장소 종류에 맞춘다. 수정은 저장된 유형을 그대로 둔다.
+  if (!isEdit && target.value) selectTarget(target.value)
 
   /** 금액 입력 중 실시간 안내 */
   const hint = computed(() => {
@@ -232,9 +233,10 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   /** 저장 성공 시 소비 ID, 실패 시 null (오류는 `error`에 남는다) */
   async function save(): Promise<string | null> {
     if (pending.value || !validate() || !target.value) return null
-    const body = requestBody()
     pending.value = true
     try {
+      await categoryChoice.settle()
+      const body = requestBody()
       if (editingExpense) {
         const saved = await tripStore.updateExpense(editingExpense.id, changedFields(body))
         return saved.id
@@ -260,7 +262,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     return {
       amount: amountInput.amount.value,
       target: target.value,
-      category: category.value,
+      // 장소 종류에 맞춰 저절로 바뀐 유형은 작성한 내용으로 보지 않는다.
+      chosenCategory: categoryChoice.chosen.value,
       date: date.value,
       memo: memo.value,
     }
@@ -273,7 +276,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   }
 
   function snapshot(): RecordDraft {
-    return { ...inputs(), idempotency: idempotency.snapshot() }
+    return { ...inputs(), category: category.value, idempotency: idempotency.snapshot() }
   }
 
   /** 보관한 작성 내용을 되돌린다. 그 사이 여행에서 빠진 장소는 고르지 않은 상태로 둔다. */
@@ -281,10 +284,12 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     amountInput.set(draft.amount)
     const placeId = draft.target?.kind === 'place' ? draft.target.id : null
     target.value = placeId && !places.value.some((place) => place.id === placeId) ? null : draft.target
-    category.value = draft.category
     date.value = draft.date
     memo.value = draft.memo
     idempotency.restore(draft.idempotency)
+    // 결과를 모르는 요청이 남아 있으면 같은 본문으로 다시 보내야 하므로 유형을 다시 찾지 않는다.
+    const lookUpId = placeId && !draft.idempotency.key ? attractionIdOf(placeId) : null
+    categoryChoice.restore(draft.category, draft.chosenCategory, lookUpId)
   }
 
   return {
@@ -297,6 +302,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     selectedPlace,
     selectTarget,
     category,
+    chooseCategory: categoryChoice.choose,
     date,
     memo,
     today,

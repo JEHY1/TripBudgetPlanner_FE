@@ -31,6 +31,7 @@ let cancelled: string[]
 let cancelReply: () => Response
 let uploadReply: () => Response
 let confirmReply: () => Response
+let confirms: Array<{ body: Record<string, unknown>; key: string | null }>
 let uploadKeys: (string | null)[]
 let page: Awaited<ReturnType<typeof mountPages>>
 
@@ -57,6 +58,7 @@ beforeEach(async () => {
   cancelled = []
   cancelReply = () => new Response(null, { status: 204 })
   uploadKeys = []
+  confirms = []
   confirmReply = () => json({ code: 'UNAUTHORIZED' }, 401)
   receipt = {
     id: 'r-1',
@@ -81,7 +83,13 @@ beforeEach(async () => {
         uploadKeys.push(new Headers(init.headers).get('Idempotency-Key'))
         return uploadReply()
       }
-      if (url.endsWith('/confirm')) return confirmReply()
+      if (url.endsWith('/confirm')) {
+        confirms.push({ body: JSON.parse(String(init?.body)), key: new Headers(init?.headers).get('Idempotency-Key') })
+        return confirmReply()
+      }
+      if (url.endsWith('/attraction-types')) return json([{ id: '3', code: '32', name: '가' }, { id: '1', code: '12', name: '나' }])
+      if (url.endsWith('/attractions/a-stay')) return json({ id: 'a-stay', typeId: '3' })
+      if (url.endsWith('/attractions/a-sight')) return json({ id: 'a-sight', typeId: '1' })
       if (url.endsWith('/expenses/e-1')) return json(expense)
       if (url.endsWith('/auth/refresh')) return json({ code: 'UNAUTHORIZED' }, 401)
       if (url.endsWith('/auth/login')) return json({ accessToken: 'new', tokenType: 'Bearer', expiresIn: 900, user: USER })
@@ -193,6 +201,133 @@ describe('영수증 확인 화면', () => {
     await settle()
     expect(router.currentRoute.value.name).toBe('receipt')
     expect(input('amount').value).toBe('5000')
+  })
+})
+
+describe('읽지 못한 항목', () => {
+  const notes = () => [...page.root.querySelectorAll('.missing')].map((el) => el.textContent)
+  const alertText = () => page.root.querySelector('[role="alert"]')?.textContent
+
+  async function record() {
+    button(page.root, '이 내용으로 기록하기').click()
+    await settle()
+  }
+
+  it('날짜를 읽지 못했으면 비워 두고 알리며, 고른 뒤에만 저장한다', async () => {
+    receipt = { ...receipt, transactionDate: null }
+    confirmReply = () => json({ receipt, expense }, 201)
+    page = await mountPages(router, '/receipt?id=r-1')
+    expect(input('date').value).toBe('')
+    expect(notes()).toEqual(['날짜를 읽지 못했어요. 영수증을 보고 골라 주세요.'])
+    expect(page.root.querySelector(`#${input('date').getAttribute('aria-describedby')}`)?.textContent).toBe(notes()[0])
+
+    button(page.root, '교통비').click()
+    await record()
+    expect(confirms).toEqual([])
+    expect(alertText()).toBe('영수증의 날짜를 골라 주세요.')
+    expect(document.activeElement).toBe(input('date'))
+
+    type(input('date'), '2020-01-02')
+    await settle()
+    expect(notes()).toEqual([])
+    expect(alertText()).toBeUndefined()
+    await record()
+    expect(confirms[0].body.spentOn).toBe('2020-01-02')
+    expect(confirms[0].key).toBeTruthy()
+  })
+
+  it('오늘보다 늦게 읽은 날짜도 오늘로 바꿔 채우지 않는다', async () => {
+    receipt = { ...receipt, transactionDate: '2999-01-01' }
+    page = await mountPages(router, '/receipt?id=r-1')
+    expect(input('date').value).toBe('')
+    expect(notes()).toEqual(['읽은 날짜(2999-01-01)가 오늘보다 늦어요. 영수증을 보고 골라 주세요.'])
+  })
+
+  it('정상으로 읽은 날짜는 여행 기간 밖이어도 그대로 채워 저장한다', async () => {
+    receipt = { ...receipt, transactionDate: '2019-12-01' }
+    confirmReply = () => json({ receipt, expense }, 201)
+    page = await mountPages(router, '/receipt?id=r-1')
+    expect(input('date').value).toBe('2019-12-01')
+    expect(notes()).toEqual([])
+    button(page.root, '교통비').click()
+    await record()
+    expect(confirms[0].body.spentOn).toBe('2019-12-01')
+  })
+
+  it('금액과 상호도 읽지 못했다고 알리고, 상호는 비워도 저장한다', async () => {
+    receipt = { ...receipt, totalAmount: null, merchantName: null }
+    confirmReply = () => json({ receipt, expense }, 201)
+    page = await mountPages(router, '/receipt?id=r-1')
+    expect(notes()).toEqual([
+      '금액을 읽지 못했어요. 결제한 금액을 입력해 주세요.',
+      '상호를 읽지 못했어요. 비워 두어도 기록할 수 있어요.',
+    ])
+    type(input('amount'), '7000')
+    button(page.root, '교통비').click()
+    await record()
+    expect(confirms[0].body).toMatchObject({ amount: 7000, merchantName: null })
+  })
+
+  it('읽은 값을 지웠을 때는 읽지 못했다고 하지 않는다', async () => {
+    page = await mountPages(router, '/receipt?id=r-1')
+    type(input('amount'), '')
+    type(input('date'), '')
+    type(input('merchantName'), '')
+    await settle()
+    expect(notes()).toEqual([])
+  })
+
+  it('확인 전에 떠났다 돌아와도 날짜를 다시 고르게 한다', async () => {
+    receipt = { ...receipt, transactionDate: null }
+    page = await mountPages(router, '/receipt?id=r-1')
+    await router.push('/')
+    await router.push('/receipt?id=r-1')
+    await settle()
+    expect(input('date').value).toBe('')
+    expect(notes()).toHaveLength(1)
+  })
+})
+
+describe('영수증의 소비 유형 기본값', () => {
+  const category = () => page.root.querySelector('.cats .selected')?.textContent?.trim()
+  async function choose(text: string, root: ParentNode = page.root) {
+    button(root, text).click()
+    await settle()
+  }
+
+  beforeEach(async () => {
+    const place = { address: null, imageUrl: null, plannedCost: null, visitedOn: null }
+    useTripStore().current.places = [
+      { ...place, id: 'p-1', attractionId: 'a-stay', name: '호텔', sortOrder: 0 },
+      { ...place, id: 'p-2', attractionId: 'a-sight', name: '유적지', sortOrder: 1 },
+    ]
+    page = await mountPages(router, '/receipt?id=r-1')
+  })
+
+  it('숙소는 숙박으로 맞추고, 분명하지 않은 종류는 기존 기본값인 식사로 둔다', async () => {
+    expect(category()).toBe('식사')
+    await choose('호텔')
+    expect(category()).toBe('숙박')
+    await choose('유적지')
+    expect(category()).toBe('식사')
+  })
+
+  it('직접 고른 유형은 장소를 바꾸거나 세션 만료 뒤 되살려도 그대로다', async () => {
+    const { places } = useTripStore().current
+    await choose('쇼핑', page.root.querySelector('.cats')!)
+    await choose('호텔')
+    expect(category()).toBe('쇼핑')
+    await choose('이 내용으로 기록하기')
+    expect(router.currentRoute.value.query.session).toBe('expired')
+
+    await useAuthStore().login('a', 'pw')
+    openTrip()
+    useTripStore().current.places = places
+    await router.replace('/receipt?id=r-1')
+    await settle()
+    expect(category()).toBe('쇼핑')
+    await choose('유적지')
+    expect(category()).toBe('쇼핑')
   })
 })
 

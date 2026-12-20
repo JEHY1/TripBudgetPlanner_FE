@@ -7,8 +7,8 @@ import { validateSummary } from './useReportSummary'
 
 /**
  * 완료한 여행의 최종 리포트(`GET /trips/{tripId}/reports?kind=final`).
- * 서버가 완료와 같은 트랜잭션에서 한 번만 만들고, 재개 후 다시 완료해도 새로 만들지 않는다.
- * 여행이 완료 상태일 때만 불러오고, 없으면 `report`는 null로 둔다.
+ * 서버가 완료와 같은 트랜잭션에서 만들고, 재개 후 다시 완료하면 그 시점의 집계로 바꾼다.
+ * 그래서 저장해 두지 않고, 여행이 완료 상태일 때마다 불러온다. 없으면 `report`는 null로 둔다.
  */
 export function useFinalReport() {
   const { trip } = storeToRefs(useTripStore())
@@ -46,7 +46,8 @@ export function useFinalReport() {
   }
 
   watch(
-    () => [trip.value.id, trip.value.status] as const,
+    // 다른 기기에서 다시 결산했으면 상태는 같고 완료 시각만 바뀐다.
+    () => [trip.value.id, trip.value.status, trip.value.completedAt] as const,
     () => {
       report.value = null
       loaded.value = false

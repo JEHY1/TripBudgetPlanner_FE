@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
-import NumberKeypad from '@/shared/components/form/NumberKeypad.vue'
+import AmountEntryLayout from '@/shared/components/form/AmountEntryLayout.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
@@ -176,23 +176,20 @@ async function deleteExpense() {
     </SubPageHeader>
 
     <!-- STEP 1. 금액 -->
-    <template v-if="step === 1">
-      <div class="step1">
-        <p class="target-line">{{ targetLine }}</p>
-        <h2>얼마를 썼나요?</h2>
-        <div class="amount ellipsis" :class="{ empty: amountInput.amount.value === 0 }">{{ amountInput.text.value }}</div>
-        <p class="hint">{{ form.hint.value }}</p>
-        <button v-if="!form.isEdit" type="button" class="receipt-entry" @click="router.push('/receipt')">영수증으로 기록하기</button>
-        <div class="spacer" />
-        <div class="quick no-scrollbar">
-          <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="amountInput.add(q.value)">{{ q.label }}</button>
-        </div>
+    <AmountEntryLayout v-if="step === 1" @press="amountInput.press">
+      <p class="target-line">{{ targetLine }}</p>
+      <h2>얼마를 썼나요?</h2>
+      <div class="amount ellipsis" :class="{ empty: amountInput.amount.value === 0 }">{{ amountInput.text.value }}</div>
+      <p class="hint">{{ form.hint.value }}</p>
+      <button v-if="!form.isEdit" type="button" class="receipt-entry" @click="router.push('/receipt')">영수증으로 기록하기</button>
+      <div class="spacer" />
+      <div class="quick no-scrollbar">
+        <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="amountInput.add(q.value)">{{ q.label }}</button>
       </div>
-      <NumberKeypad class="keypad" @press="amountInput.press" />
-      <div class="bottom">
+      <template #footer>
         <button type="button" class="primary" :disabled="amountInput.amount.value === 0" @click="steps.goTo(2)">다음</button>
-      </div>
-    </template>
+      </template>
+    </AmountEntryLayout>
 
     <!-- STEP 2. 장소 · 유형 · 날짜 · 메모 -->
     <template v-else>
@@ -223,7 +220,7 @@ async function deleteExpense() {
               tone="brand"
               :selected="form.category.value === c"
               class="cat"
-              @click="form.category.value = c"
+              @click="form.chooseCategory(c)"
             >
               {{ EXPENSE_CATEGORIES[c].label }}
             </ChipButton>
@@ -343,13 +340,6 @@ async function deleteExpense() {
   color: var(--color-text-muted);
   padding: 12px 0;
 }
-.step1 {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 24px 0;
-}
 .target-line {
   font-size: 15px;
   color: var(--color-brand);
@@ -362,7 +352,8 @@ h2 {
   margin-top: 2px;
 }
 .amount {
-  font-size: 38px;
+  /* 화면을 200% 확대한 너비에서도 9자리 금액이 잘리지 않게 한다 */
+  font-size: min(38px, 12vw);
   font-weight: 800;
   letter-spacing: -1.4px;
   margin-top: 20px;
@@ -394,10 +385,6 @@ h2 {
   font-size: 14px;
   font-weight: 600;
   color: var(--color-text-sub);
-}
-.keypad {
-  flex: none;
-  padding: 0 8px;
 }
 .bottom {
   flex: none;
@@ -461,11 +448,13 @@ h2 {
 }
 .amount-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   text-align: left;
 }
 .amount-summary b {
+  white-space: nowrap;
   font-size: 30px;
   font-weight: 800;
   letter-spacing: -1.1px;

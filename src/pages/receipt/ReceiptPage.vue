@@ -12,7 +12,7 @@ import type { RecordTarget, TargetOption } from '@/pages/record/composables/useR
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { CATEGORY_ORDER, COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
-import type { ExpenseCategory } from '@/domains/expense/types'
+import { useExpenseCategory } from '@/domains/expense/composables/useExpenseCategory'
 import {
   cancelReceipt,
   confirmReceipt,
@@ -64,10 +64,12 @@ const confirmKeys = createIdempotencyKeyHolder()
 
 /* 검토 입력값 */
 const amountText = ref('')
-const spentOn = ref(today)
+/** 영수증에서 읽지 못했으면 비워 두고, 사용자가 고른 뒤에만 저장한다. */
+const spentOn = ref('')
 const merchantName = ref('')
 const memo = ref('')
-const category = ref<ExpenseCategory>('food')
+const categoryChoice = useExpenseCategory('food')
+const { category } = categoryChoice
 const target = ref<RecordTarget | null>(null)
 
 // 문제 항목을 고치면 안내를 바로 지운다. 저장 실패 처리에서 장소를 비우는 것은 고친 것이 아니다.
@@ -87,6 +89,7 @@ const draft = useSessionDraft(() =>
         merchantName: merchantName.value,
         memo: memo.value,
         category: category.value,
+        chosenCategory: categoryChoice.chosen.value,
         target: target.value,
         idempotency: confirmKeys.snapshot(),
       }
@@ -100,10 +103,12 @@ function restoreReview() {
     spentOn.value = saved.spentOn
     merchantName.value = saved.merchantName
     memo.value = saved.memo
-    category.value = saved.category
     const placeId = saved.target?.kind === 'place' ? saved.target.id : null
     target.value = placeId && !places.value.some((place) => place.id === placeId) ? null : saved.target
     confirmKeys.restore(saved.idempotency)
+    // 결과를 모르는 요청이 남아 있으면 같은 본문으로 다시 보내야 하므로 유형을 다시 찾지 않는다.
+    const lookUpId = placeId && !saved.idempotency.key ? attractionIdOf(placeId) : null
+    categoryChoice.restore(saved.category, saved.chosenCategory, lookUpId)
   })
 }
 
@@ -247,7 +252,7 @@ function applyReceipt(next: ReceiptDto) {
 
 function fillReview(next: ReceiptDto) {
   amountText.value = next.totalAmount !== null && next.totalAmount > 0 ? String(next.totalAmount) : ''
-  spentOn.value = next.transactionDate && next.transactionDate <= today ? next.transactionDate : today
+  spentOn.value = next.transactionDate && next.transactionDate <= today ? next.transactionDate : ''
   merchantName.value = next.merchantName ?? ''
 }
 
@@ -266,6 +271,27 @@ function lowConfidence(field: string) {
   const value = receipt.value?.confidence?.[field]
   return typeof value === 'number' && value < LOW_CONFIDENCE
 }
+
+/** 읽지 못해 비어 있는 항목의 안내. 채우면 사라진다. */
+const missingNotes = computed(() => {
+  const read = receipt.value
+  const futureDate = !!read?.transactionDate && read.transactionDate > today
+  return {
+    amount:
+      !amountText.value && !(read?.totalAmount && read.totalAmount > 0)
+        ? '금액을 읽지 못했어요. 결제한 금액을 입력해 주세요.'
+        : null,
+    date: spentOn.value
+      ? null
+      : futureDate
+        ? `읽은 날짜(${read.transactionDate})가 오늘보다 늦어요. 영수증을 보고 골라 주세요.`
+        : !read?.transactionDate
+          ? '날짜를 읽지 못했어요. 영수증을 보고 골라 주세요.'
+          : null,
+    merchantName:
+      !merchantName.value && !read?.merchantName ? '상호를 읽지 못했어요. 비워 두어도 기록할 수 있어요.' : null,
+  }
+})
 
 const foreignCurrency = computed(() => {
   const currency = receipt.value?.currency
@@ -332,8 +358,6 @@ function manualEntry() {
 
 /* ---------- 검토 · 확정 ---------- */
 
-const COMMON_DEFAULT_CATEGORY = { transport: 'transport', lodging: 'lodging', etc: 'etc' } as const
-
 const targetOptions = computed<TargetOption[]>(() => [
   ...places.value.map((p) => ({
     key: `place:${p.id}`,
@@ -354,9 +378,13 @@ const targetOptions = computed<TargetOption[]>(() => [
 ])
 const targetKey = computed(() => (target.value ? `${target.value.kind}:${target.value.id}` : null))
 
+function attractionIdOf(placeId: string) {
+  return places.value.find((place) => place.id === placeId)?.attractionId ?? null
+}
+
 function selectTarget(next: RecordTarget) {
   target.value = next
-  if (next.kind === 'common') category.value = COMMON_DEFAULT_CATEGORY[next.id]
+  categoryChoice.followTarget(next.kind === 'common' ? next : { kind: 'place', attractionId: attractionIdOf(next.id) })
 }
 
 const amount = computed(() => {
@@ -398,22 +426,24 @@ async function confirm() {
   clearError()
   if (amount.value <= 0 || !Number.isSafeInteger(amount.value)) setError('원화 금액을 입력해 주세요.', 'amount')
   else if (!target.value) setError('어디에 썼는지 골라 주세요.', 'target')
-  else if (!spentOn.value || spentOn.value > today) setError('오늘까지의 날짜를 골라 주세요.', 'date')
+  else if (!spentOn.value) setError('영수증의 날짜를 골라 주세요.', 'date')
+  else if (spentOn.value > today) setError('오늘까지의 날짜를 골라 주세요.', 'date')
   if (error.value || !target.value) {
     await reveal(reviewRef.value)
     return
   }
 
-  const body: ReceiptConfirmInput = {
-    amount: amount.value,
-    spentOn: spentOn.value,
-    category: category.value,
-    tripPlaceId: target.value.kind === 'place' ? target.value.id : null,
-    memo: memo.value.trim() || null,
-    merchantName: merchantName.value.trim() || null,
-  }
   busy.value = true
   try {
+    await categoryChoice.settle()
+    const body: ReceiptConfirmInput = {
+      amount: amount.value,
+      spentOn: spentOn.value,
+      category: category.value,
+      tripPlaceId: target.value.kind === 'place' ? target.value.id : null,
+      memo: memo.value.trim() || null,
+      merchantName: merchantName.value.trim() || null,
+    }
     const result = await confirmReceipt(tripId.value, current.id, body, confirmKeys.keyFor(body))
     confirmKeys.reset()
     tripStore.applyExpense(result.expense)
@@ -593,8 +623,10 @@ const closedText = computed(() => {
               :class="{ low: lowConfidence('totalAmount') }"
               data-field="amount"
               :aria-invalid="errorField === 'amount'"
+              :aria-describedby="missingNotes.amount ? 'amount-missing' : undefined"
             />
           </label>
+          <p v-if="missingNotes.amount" id="amount-missing" class="missing">{{ missingNotes.amount }}</p>
           <label>
             <span>날짜 <em v-if="lowConfidence('transactionDate')">확인 필요</em></span>
             <input
@@ -604,8 +636,10 @@ const closedText = computed(() => {
               :class="{ low: lowConfidence('transactionDate') }"
               data-field="date"
               :aria-invalid="errorField === 'date'"
+              :aria-describedby="missingNotes.date ? 'date-missing' : undefined"
             />
           </label>
+          <p v-if="missingNotes.date" id="date-missing" class="missing">{{ missingNotes.date }}</p>
           <label>
             <span>상호 <em v-if="lowConfidence('merchantName')">확인 필요</em></span>
             <input
@@ -615,8 +649,10 @@ const closedText = computed(() => {
               :class="{ low: lowConfidence('merchantName') }"
               data-field="merchantName"
               :aria-invalid="errorField === 'merchantName'"
+              :aria-describedby="missingNotes.merchantName ? 'merchant-missing' : undefined"
             />
           </label>
+          <p v-if="missingNotes.merchantName" id="merchant-missing" class="missing">{{ missingNotes.merchantName }}</p>
         </div>
 
         <div class="group" :class="{ invalid: errorField === 'target' }" data-field="target">
@@ -635,7 +671,7 @@ const closedText = computed(() => {
         <div class="group" :class="{ invalid: errorField === 'category' }" data-field="category">
           <h3>소비 유형</h3>
           <div class="cats">
-            <ChipButton v-for="c in CATEGORY_ORDER" :key="c" tone="brand" :selected="category === c" @click="category = c">
+            <ChipButton v-for="c in CATEGORY_ORDER" :key="c" tone="brand" :selected="category === c" @click="categoryChoice.choose(c)">
               {{ EXPENSE_CATEGORIES[c].label }}
             </ChipButton>
           </div>
@@ -836,6 +872,12 @@ const closedText = computed(() => {
   background: var(--color-bg);
   font-size: 16px;
   width: 100%;
+}
+.missing {
+  margin-top: -4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-notice-text);
 }
 .fields input.low {
   outline: 2px solid var(--color-warn);

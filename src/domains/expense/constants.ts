@@ -20,6 +20,16 @@ export const EXPENSE_CATEGORIES: Record<ExpenseCategory, CategoryMeta> = {
 
 export const CATEGORY_ORDER: ExpenseCategory[] = ['admission', 'food', 'cafe', 'shopping', 'transport', 'lodging', 'etc']
 
+/**
+ * 장소 종류에 맞는 소비 유형. 키는 계약 `AttractionType.code`(TourAPI 관광타입: 32 숙박, 38 쇼핑, 39 음식점)다.
+ * 관광지·문화시설처럼 무엇을 샀는지 분명하지 않은 종류는 넣지 않는다.
+ */
+export const PLACE_TYPE_CATEGORY: Readonly<Record<string, ExpenseCategory>> = {
+  '32': 'lodging',
+  '38': 'shopping',
+  '39': 'food',
+}
+
 /** 여행 공통 비용 — 장소가 없는 소비의 대상 */
 export const COMMON_COSTS: Record<CommonCostKey, { name: string; icon: IconName }> = {
   lodging: { name: '숙박비', icon: 'bed' },

@@ -98,7 +98,7 @@ const PREFERENCE_ITEMS: Array<{ key: TypePreferenceKey; label: string; sub: stri
   { key: 'dailyReportInAppEnabled', label: '일일 소비 리포트', sub: '여행 중 매일 23시에 그날의 소비를 정리해 드려요.' },
   { key: 'budget80Enabled', label: '예산 80% 사용', sub: '전체 예산의 80%를 쓰면 알려 드려요.' },
   { key: 'budgetExceededEnabled', label: '예산 초과', sub: '전체 예산을 넘기면 알려 드려요.' },
-  { key: 'dailyTargetExceededEnabled', label: '하루 권장액 초과', sub: '그날 쓴 돈이 하루 권장액을 넘기면 알려 드려요.' },
+  { key: 'dailyTargetExceededEnabled', label: '하루 권장액 초과', sub: '그날 쓴 돈이 지출 전 하루 권장액을 넘기면 알려 드려요.' },
 ]
 
 async function loadPreferences() {

@@ -17,12 +17,14 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
 
 <template>
   <BottomSheet :title="title" :subtitle="subtitle" @close="emit('close')">
-    <div class="amount" :class="{ empty: amount === 0 }">{{ text }}</div>
-    <div class="quick">
-      <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="add(q.value)">{{ q.label }}</button>
-      <button type="button" @click="set(0)">초기화</button>
+    <div class="entry">
+      <div class="amount" :class="{ empty: amount === 0 }">{{ text }}</div>
+      <div class="quick no-scrollbar">
+        <button v-for="q in QUICK_ADDS" :key="q.label" type="button" @click="add(q.value)">{{ q.label }}</button>
+        <button type="button" @click="set(0)">초기화</button>
+      </div>
+      <NumberKeypad class="keypad" @press="press" />
     </div>
-    <NumberKeypad class="keypad" @press="press" />
     <template #footer>
       <button type="button" class="save" :disabled="pending" @click="emit('save', amount)">
         {{ pending ? '저장 중…' : '저장' }}
@@ -33,7 +35,7 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
 
 <style scoped>
 .amount {
-  font-size: 32px;
+  font-size: min(32px, 11vw);
   font-weight: 800;
   letter-spacing: -1.2px;
   padding: 4px 0 12px;
@@ -58,9 +60,6 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
 .keypad {
   margin: 10px -14px 0;
 }
-.save:disabled {
-  opacity: 0.5;
-}
 .save {
   width: 100%;
   height: 52px;
@@ -69,5 +68,45 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
   color: #fff;
   font-size: 16px;
   font-weight: 700;
+}
+.save:disabled {
+  opacity: 0.5;
+}
+
+/* 200% 확대, 가로 화면: 시트 안을 스크롤해도 금액은 보이게 한다 */
+@media (max-width: 767px) and (max-height: 479px) {
+  .amount {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 0 0 6px;
+    background: var(--color-surface);
+  }
+  .quick {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .quick button {
+    flex: none;
+  }
+  .keypad {
+    margin-top: 4px;
+  }
+  .save {
+    height: 48px;
+  }
+}
+@media (min-width: 480px) and (max-width: 767px) and (max-height: 479px) {
+  .entry {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    column-gap: 12px;
+  }
+  .keypad {
+    grid-area: 1 / 2 / -1;
+    margin: 0;
+  }
 }
 </style>
