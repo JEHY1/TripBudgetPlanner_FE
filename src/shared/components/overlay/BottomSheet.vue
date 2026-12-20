@@ -105,4 +105,28 @@ h2 {
   flex-direction: column;
   gap: 8px;
 }
+/* 200% 확대, 가로 화면: 제목이 차지하는 높이를 줄여 내용을 더 보여 준다 */
+@media (max-width: 767px) and (max-height: 479px) {
+  .sheet {
+    max-height: calc(100% - 16px - var(--safe-bottom));
+  }
+  .head {
+    padding: 8px 8px 4px 18px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+  .titles {
+    gap: 2px;
+  }
+  .subtitle {
+    font-size: 12px;
+  }
+  .body {
+    padding: 0 18px 8px;
+  }
+  .foot {
+    padding: 4px 10px 8px;
+  }
+}
 </style>

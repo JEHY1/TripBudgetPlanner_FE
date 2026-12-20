@@ -47,4 +47,15 @@ const emit = defineEmits<{ press: [key: KeypadKey] }>()
 .key:disabled {
   opacity: 0.5;
 }
+/* 낮은 휴대폰: 손가락으로 누를 수 있는 44px 아래로는 줄이지 않는다 */
+@media (max-width: 767px) and (max-height: 639px) {
+  .key {
+    height: 48px;
+  }
+}
+@media (max-width: 767px) and (max-height: 479px) {
+  .key {
+    height: 44px;
+  }
+}
 </style>
