@@ -179,7 +179,7 @@ function close() {
           <b>{{ item.amount === 0 ? '무료' : formatWon(item.amount) }}</b>
         </button>
       </div>
-      <p v-else class="hint">읽어 낸 금액이 없어요. 예매처에서 확인한 금액을 넣어 주세요. 무료면 0을 넣어 주세요.</p>
+      <p v-else class="hint">읽어 낸 금액이 없어요. 공식 안내나 예매처에서 확인한 금액을 넣어 주세요. 무료면 0을 넣어 주세요.</p>
 
       <label class="amount">
         1명 금액
