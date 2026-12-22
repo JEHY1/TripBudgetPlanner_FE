@@ -30,7 +30,7 @@ async function load() {
   loadError.value = null
   error.value = null
   try {
-    await store.load()
+    await store.load(auth.isAuthenticated)
   } catch (failure) {
     loadError.value = sharingErrorText(failure, '초대를 불러오지 못했어요. 다시 시도해 주세요.')
   }
@@ -88,11 +88,21 @@ async function switchAccount() {
       <div v-else-if="closed" class="card state" role="status">
         <h1>{{ closed.title }}</h1>
         <p>{{ closed.text }}</p>
-        <button type="button" class="secondary" @click="router.replace('/')">{{ auth.isAuthenticated ? '내 여행 보기' : '로그인 화면으로' }}</button>
+        <button v-if="store.preview.joined" type="button" class="secondary" @click="openJoinedTrip(store.preview.joined)">여행 열기</button>
+        <button v-else-if="auth.isAuthenticated" type="button" class="secondary" @click="router.replace('/')">내 여행 보기</button>
+        <button
+          v-else-if="store.preview.status === 'ACCEPTED'"
+          type="button"
+          class="secondary"
+          @click="router.push({ name: 'login', query: redirect })"
+        >
+          로그인하고 확인
+        </button>
+        <button v-else type="button" class="secondary" @click="router.replace('/')">로그인 화면으로</button>
       </div>
       <InvitationSummary
         v-else
-        :inviter-nickname="store.preview.inviter.nickname"
+        :inviter-nickname="store.preview.inviter?.nickname"
         :trip="store.preview.trip"
         :expires-at="store.preview.expiresAt"
       />

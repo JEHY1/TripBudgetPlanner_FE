@@ -228,8 +228,42 @@ describe('로그인한 사람', () => {
 })
 
 describe('미리보기', () => {
+  const used = () => json(pendingLink({ status: 'ACCEPTED', trip: null, inviter: null }))
+
+  it('내가 쓴 링크를 다시 열면 그 여행으로 갈 수 있다', async () => {
+    server.trips.push(memberTrip('31', { name: '제주' }))
+    server.routes[preview] = used
+    server.routes[accept] = () => json({ tripId: '31', alreadyMember: true, trip: server.trips[1] })
+    app = await openLink()
+    expect(app.text()).toContain('이미 함께하는 여행이에요')
+    expect(path()).toBe('/invite')
+    expect(readInviteToken()).toBe('')
+    await press('여행 열기')
+    expect(path()).toBe('/')
+    expect(app.text()).toContain('제주')
+  })
+
+  it('다른 사람이 쓴 링크면 그렇게 알린다', async () => {
+    server.routes[preview] = used
+    server.routes[accept] = () => problem(409, 'INVITATION_ALREADY_USED')
+    app = await openLink()
+    expect(app.text()).toContain('이미 사용한 초대 링크예요')
+    expect(app.has('여행 열기')).toBe(false)
+    expect(readInviteToken()).toBe('')
+  })
+
+  it('로그인하지 않았으면 이미 쓴 링크라도 로그인한 뒤 확인할 수 있게 토큰을 남긴다', async () => {
+    server.signedIn = false
+    server.routes[preview] = used
+    app = await openLink()
+    expect(app.text()).toContain('이미 사용한 초대 링크예요')
+    expect(callsOf(accept)).toHaveLength(0)
+    await press('로그인하고 확인')
+    expect(path()).toBe('/login?redirect=/invite')
+    expect(readInviteToken()).toBe(TOKEN)
+  })
+
   it.each([
-    ['ACCEPTED', '이미 사용한 초대 링크예요'],
     ['CANCELLED', '취소된 초대예요'],
     ['EXPIRED', '초대 기간이 지났어요'],
   ])('%s면 이유를 보여 준다', async (status, text) => {
