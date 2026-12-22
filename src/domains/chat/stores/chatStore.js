@@ -31,6 +31,9 @@ const TRIP_GONE_MESSAGE = '고른 여행이 지워졌어요. 담을 여행을 �
 /** 갱신할 때 보여 주던 메시지와 이어질 때까지 더 받는 페이지 수. 넘으면 최근 것부터 다시 보여 준다. */
 const REFRESH_EXTRA_PAGES = 5
 
+/** 저장된 답이 기다리던 질문의 것인지 볼 때 기기와 서버의 시계 차이로 봐 주는 시간 */
+const CLOCK_GAP_MS = 60_000
+
 /** @param {string} userId */
 const guideKey = (userId) => `enjoytrip:chat-guide:v1:${encodeURIComponent(userId)}`
 
@@ -82,12 +85,13 @@ function joinById(older, newer) {
  * 끝나지 않았거나 실패한 질문. 여행마다 하나씩 남고, 서버가 한 사람의 질문을 한 번에 하나만 받으므로
  * 답을 기다리는 것은 모든 여행을 통틀어 하나다.
  * - `uncertain`: 앞선 전송을 서버가 처리했을 수 있다. 참인 동안은 키와 본문을 바꾸지 않는다
+ * - `seen`: 물을 때 이미 보이던 메시지의 ID. 같은 글을 또 물어도 앞의 답과 헷갈리지 않게 한다
  * - `retryBlocked`: 혼잡해서 잠시 다시 보낼 수 없다
  * - `deleted`: 답하는 동안 대화를 지워서 끝났다. 사용자가 한 일이므로 오류처럼 보이지 않게 한다
  * @typedef {{
  *   runId: number, key: string, body: import('../pendingQuestion').QuestionBody, sentAt: number,
  *   phase: 'waiting' | 'failed', resending: boolean, uncertain: boolean, errorText: string | null,
- *   retryBlocked: boolean, deleted: boolean,
+ *   retryBlocked: boolean, deleted: boolean, seen: string[],
  * }} PendingQuestion
  */
 
@@ -260,6 +264,8 @@ export const useChatStore = defineStore('chat', () => {
       target.messages = found.messages
       target.nextCursor = found.nextCursor
     }
+    const question = questions.value[key]
+    if (question?.phase === 'failed') takeSavedAnswer(question)
   }
 
   /**
@@ -413,6 +419,11 @@ export const useChatStore = defineStore('chat', () => {
   const questions = ref(/** @type {Record<string, PendingQuestion>} */ ({}))
   /** 보고 있는 여행의 끝나지 않은 질문 */
   const pending = computed(() => questions.value[keyOf(selectedId.value)] ?? null)
+  /** 보고 있는 대화의 메시지. 갱신으로 먼저 받은 답은 기다리던 질문이 끝날 때까지 빼서 같은 질문이 두 번 보이지 않게 한다. */
+  const visibleMessages = computed(() => {
+    const saved = pending.value && findSavedAnswer(pending.value)
+    return saved ? thread.value.messages.filter((item) => item !== saved) : thread.value.messages
+  })
   /** 다른 여행에 남은 질문. 답을 기다리는 것을 먼저 알린다. */
   const pendingElsewhere = computed(() => {
     const others = Object.values(questions.value).filter((question) => question !== pending.value)
@@ -451,8 +462,35 @@ export const useChatStore = defineStore('chat', () => {
       errorText: null,
       retryBlocked: false,
       deleted: false,
+      seen: threads.value[group]?.messages.map((item) => item.id) ?? [],
     }
     void runQuestion(questions.value[group])
+  }
+
+  /**
+   * 응답은 받지 못했지만 서버에 저장되어, 대화를 갱신하며 받은 답
+   * @param {PendingQuestion} question
+   */
+  function findSavedAnswer({ body, sentAt, seen }) {
+    return threads.value[keyOf(body.tripId)]?.messages.find(
+      (item) =>
+        item.question === body.message && !seen.includes(item.id) && Date.parse(item.createdAt) >= sentAt - CLOCK_GAP_MS,
+    )
+  }
+
+  /**
+   * 결과를 모른 채 실패한 질문의 답이 이미 대화에 있으면 질문을 끝낸다.
+   * @param {PendingQuestion} question
+   * @returns {boolean} 끝냈는지
+   */
+  function takeSavedAnswer(question) {
+    const message = question.uncertain && findSavedAnswer(question)
+    if (!message) return false
+    const { tripId } = question.body
+    endQuestion(question)
+    void loadStatus()
+    lastAnswer.value = { message, tripId, here: tripId === selectedId.value }
+    return true
   }
 
   /** @param {PendingQuestion} question */
@@ -570,6 +608,7 @@ export const useChatStore = defineStore('chat', () => {
     Object.assign(question, { phase: 'failed', resending: false, errorText: questionErrorText(error) })
     // 앞선 전송이 처리됐을 수 있으면 거절돼도 같은 키를 남겨, 그 답을 다시 받을 수 있게 한다.
     if (outcome === 'finished') question.uncertain = false
+    if (takeSavedAnswer(question)) return
     if (!question.uncertain) forgetStored(question)
 
     if (error instanceof ApiError && error.code === 'CHAT_BUSY') {
@@ -813,6 +852,7 @@ export const useChatStore = defineStore('chat', () => {
       errorText: '답을 받지 못한 질문이 있어요. 다시 시도하면 같은 질문의 답을 이어서 확인해요.',
       retryBlocked: false,
       deleted: false,
+      seen: [],
     }
     if (Date.now() - sentAt <= AUTO_RESUME_LIMIT_MS) void runQuestion(questions.value[group], true)
   }
@@ -862,6 +902,7 @@ export const useChatStore = defineStore('chat', () => {
     chooseTrip,
     threadName,
     thread,
+    visibleMessages,
     refreshCount,
     loadThread,
     loadOlderMessages,

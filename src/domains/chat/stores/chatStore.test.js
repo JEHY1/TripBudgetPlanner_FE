@@ -664,6 +664,58 @@ describe('여행별 대화', () => {
       expect(sent).toHaveLength(1)
     })
 
+    describe('응답보다 저장된 답을 먼저 받으면', () => {
+      const saved = (id = 'a-3', over = {}) => chatMessage(id, { question: '질문', createdAt: new Date().toISOString(), ...over })
+      const shown = () => chat.visibleMessages.map((item) => item.id)
+
+      it('기다리는 동안 같은 질문을 두 번 보여 주지 않고, 응답이 오면 답을 한 번만 보여 준다', async () => {
+        const answer = deferred()
+        answers = [() => answer.promise]
+        chat.ask('질문')
+        await tick()
+        talks['t-1'].messages.push(saved())
+        await chat.loadThread()
+        expect(chat.waiting).toBe(true)
+        expect(shown()).toEqual(['a-1', 'a-2'])
+        answer.resolve(chatAnswer('c-1', saved()))
+        await tick()
+        expect(chat.pending).toBeNull()
+        expect(shown()).toEqual(['a-1', 'a-2', 'a-3'])
+      })
+
+      it.each([
+        ['실패로 남은 뒤 갱신하면', false],
+        ['갱신한 뒤 끝내 응답을 받지 못하면', true],
+      ])('%s 실패로 두지 않고 그 답을 보여 준다', async (_name, refreshFirst) => {
+        answers = Array.from({ length: 3 }, () => networkError)
+        chat.ask('질문')
+        await tick()
+        talks['t-1'].messages.push(saved())
+        if (refreshFirst) await chat.loadThread()
+        await tick(RESEND_DELAYS_MS[0] + RESEND_DELAYS_MS[1])
+        if (!refreshFirst) {
+          expect(chat.pending.phase).toBe('failed')
+          await chat.loadThread()
+        }
+        expect(chat.pending).toBeNull()
+        expect(stored()).toBeNull()
+        expect(shown()).toEqual(['a-1', 'a-2', 'a-3'])
+        expect(chat.lastAnswer).toMatchObject({ message: { id: 'a-3' }, tripId: 't-1', here: true })
+        expect(sent).toHaveLength(3)
+      })
+
+      it('전에 같은 글로 물은 답이나 서버가 거절한 질문은 이번 답으로 보지 않는다', async () => {
+        talks['t-1'].messages.push(saved('a-3'), saved('a-0', { createdAt: '2020-01-01T00:00:00Z' }))
+        await chat.loadThread()
+        answers = [() => problem(502, 'CHAT_AI_ERROR')]
+        chat.ask('질문')
+        expect(shown()).toEqual(['a-1', 'a-2', 'a-3', 'a-0'])
+        await tick()
+        await chat.loadThread()
+        expect(chat.pending.phase).toBe('failed')
+      })
+    })
+
     it('지우기 전에 보낸 갱신이 늦게 와도 지운 대화를 되살리지 않는다', async () => {
       const late = deferred()
       routes['GET /chat/conversations/c-1/messages'] = () => late.promise

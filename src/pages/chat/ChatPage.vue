@@ -29,6 +29,7 @@ const {
   selectedTrip,
   tripsUnknown,
   thread,
+  visibleMessages,
   refreshCount,
   pending,
   pendingElsewhere,
@@ -353,7 +354,7 @@ function goBack() {
         </template>
 
         <ChatExchange
-          v-for="message in thread.messages"
+          v-for="message in visibleMessages"
           :key="message.id"
           data-exchange
           :message="message"
