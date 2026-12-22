@@ -136,14 +136,14 @@ watch(costingPlace, (now) => {
   if (now || !costing.value) return
   costing.value = null
   notice.value = completed.value
-    ? '여행이 완료돼 예상 비용을 바꿀 수 없어요. 다시 시작한 뒤 바꿔 주세요.'
+    ? '여행이 완료돼 예상 비용을 바꿀 수 없어요. 여행을 다시 시작해야 바꿀 수 있어요.'
     : '그사이 이 장소가 여행에서 빠졌어요.'
 })
 </script>
 
 <template>
   <div class="content no-scrollbar">
-    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 예상 비용을 바꾸려면 여행을 다시 시작해 주세요.</p>
+    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 여행을 다시 시작해야 예상 비용을 바꿀 수 있어요.</p>
 
     <section class="card" aria-label="요금을 볼 기간">
       <p class="trip">

@@ -76,7 +76,7 @@ export const isAdditionUnconfirmed = (error) =>
 export function additionErrorText(error) {
   if (error instanceof ApiError) {
     if (error.status === 412) return '그사이 여행이나 예산이 바뀌었어요. 새 금액을 확인한 뒤 다시 더해 주세요.'
-    if (error.code === 'TRIP_COMPLETED') return '완료한 여행에는 더할 수 없어요. 다시 시작한 뒤 더해 주세요.'
+    if (error.code === 'TRIP_COMPLETED') return '완료한 여행에는 더할 수 없어요. 여행을 다시 시작해야 더할 수 있어요.'
     if (error.code === 'VALIDATION_ERROR') return '더할 금액을 다시 확인해 주세요.'
     if (error.code === 'IDEMPOTENCY_RESULT_EXPIRED') {
       return '시간이 오래 지나 결과를 확인할 수 없어요. 예산 관리에서 교통비를 확인해 주세요.'

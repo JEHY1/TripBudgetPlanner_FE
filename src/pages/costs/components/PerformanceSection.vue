@@ -51,7 +51,7 @@ const opened = ref(/** @type {import('@/domains/performance/api').Performance | 
 
 <template>
   <div class="content no-scrollbar">
-    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 공연을 담으려면 여행을 다시 시작해 주세요.</p>
+    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 여행을 다시 시작해야 공연을 담을 수 있어요.</p>
 
     <section class="card" aria-label="공연을 찾을 조건">
       <p class="trip">

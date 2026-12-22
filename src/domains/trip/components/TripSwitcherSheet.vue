@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import { useTripStore } from '../stores/tripStore'
-import type { Trip } from '../types'
+import { isTripOwner, isTripShared, OWNER_ONLY_MESSAGE, type Trip } from '../types'
 import { formatMonthDayWithWeekday, todaySeoulISO } from '@/shared/utils/date'
 import { ApiError } from '@/shared/api/client'
 
@@ -24,8 +24,15 @@ function statusOf(t: Trip) {
 function deleteErrorText(cause: unknown) {
   if (!(cause instanceof ApiError)) return '여행을 삭제하지 못했어요. 다시 시도해 주세요.'
   if (cause.code === 'VERSION_CONFLICT') return '여행 정보가 다른 곳에서 바뀌었어요. 최신 정보를 확인하고 다시 삭제해 주세요.'
+  if (cause.code === 'TRIP_PERMISSION_DENIED') return OWNER_ONLY_MESSAGE
   if (cause.code === 'NETWORK_ERROR') return '서버에 연결할 수 없어요. 다시 시도해 주세요.'
   return '여행을 삭제하지 못했어요. 다시 시도해 주세요.'
+}
+
+/** 함께 쓰는 여행이면 누구의 여행인지 */
+function sharedText(t: Trip) {
+  if (!isTripOwner(t)) return t.owner ? `${t.owner.nickname} 님의 여행` : '함께하는 여행'
+  return isTripShared(t) ? `${t.memberCount}명이 함께해요` : null
 }
 
 async function remove(id: string) {
@@ -54,8 +61,11 @@ async function select(id: string) {
   try {
     await tripStore.selectTrip(id)
     emit('close')
-  } catch {
-    error.value = '여행 정보를 불러오지 못했어요. 다시 시도해 주세요.'
+  } catch (cause) {
+    error.value =
+      cause instanceof ApiError && cause.status === 404
+        ? '더는 볼 수 없는 여행이에요. 삭제됐거나 함께하기가 끝났어요.'
+        : '여행 정보를 불러오지 못했어요. 다시 시도해 주세요.'
   } finally {
     pendingId.value = null
   }
@@ -78,11 +88,12 @@ async function select(id: string) {
             <small>
               {{ formatMonthDayWithWeekday(t.startDate) }} – {{ formatMonthDayWithWeekday(t.endDate) }} · {{ statusOf(t) }}
             </small>
+            <small v-if="sharedText(t)" class="shared ellipsis">{{ sharedText(t) }}</small>
           </span>
           <AppIcon v-if="t.id === currentTrip.id" name="check" :size="20" :stroke-width="2.4" class="check" />
         </button>
         <button
-          v-if="t.status !== 'COMPLETED'"
+          v-if="isTripOwner(t) && t.status !== 'COMPLETED'"
           type="button"
           class="edit"
           :aria-label="`${t.name} 편집`"
@@ -91,6 +102,7 @@ async function select(id: string) {
           편집
         </button>
         <button
+          v-if="isTripOwner(t)"
           type="button"
           class="delete"
           :aria-label="`${t.name} 삭제`"
@@ -99,8 +111,8 @@ async function select(id: string) {
         >
           삭제
         </button>
-        <div v-if="confirmDeleteId === t.id" class="confirm" role="alertdialog" :aria-label="`${t.name} 삭제 확인`">
-          <p>‘{{ t.name }}’ 여행을 삭제할까요? 삭제한 여행은 목록에서 사라지고 다시 열 수 없어요. 이 여행의 챗봇 대화도 함께 삭제되고 되돌릴 수 없어요.</p>
+        <div v-if="confirmDeleteId === t.id && isTripOwner(t)" class="confirm" role="alertdialog" :aria-label="`${t.name} 삭제 확인`">
+          <p>‘{{ t.name }}’ 여행을 삭제할까요? 삭제한 여행은 목록에서 사라지고 다시 열 수 없어요. 이 여행의 챗봇 대화도 함께 삭제되고 되돌릴 수 없어요.<template v-if="isTripShared(t)"> 함께하는 사람도 더는 볼 수 없어요.</template></p>
           <div class="confirm-actions">
             <button type="button" class="cancel" :disabled="!!pendingId" @click="confirmDeleteId = null">취소</button>
             <button type="button" class="danger" :disabled="!!pendingId" @click="remove(t.id)">
@@ -206,6 +218,9 @@ async function select(id: string) {
 .text small {
   font-size: 12px;
   color: var(--color-text-faint);
+}
+.text .shared {
+  color: var(--color-brand-strong);
 }
 .check {
   flex: none;

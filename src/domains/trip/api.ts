@@ -20,6 +20,28 @@ export interface TripDto {
   status: TripApiStatus
   completedAt: string | null
   version: number
+  /** 여행 공유 전의 서버에는 아래 셋이 없다. `myRole`이 없으면 만든 사람으로 본다. */
+  myRole?: TripRole
+  owner?: TripPersonDto | null
+  memberCount?: number
+}
+
+/** `OWNER`는 여행을 만든 사람(한 명), `EDITOR`는 초대받아 참여한 사람 */
+export type TripRole = 'OWNER' | 'EDITOR'
+
+export interface TripPersonDto {
+  userId: string
+  nickname: string
+  /** 같은 닉네임을 구분하는 가려진 아이디(예: `mi***`) */
+  loginIdMasked: string
+}
+
+/** 지출을 기록하거나 영수증을 올린 사람. `WITHDRAWN`과 `UNKNOWN`이면 나머지는 null이다. */
+export interface ActorDto {
+  state: 'USER' | 'WITHDRAWN' | 'UNKNOWN'
+  userId: string | null
+  nickname: string | null
+  loginIdMasked: string | null
 }
 
 export interface TripPlaceDto {

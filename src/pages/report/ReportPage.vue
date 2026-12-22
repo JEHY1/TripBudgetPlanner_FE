@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
@@ -14,6 +14,8 @@ import { useReportCharts } from './composables/useReportCharts'
 import { useReportSummary } from '@/domains/report/composables/useReportSummary'
 import { useFinalReport } from '@/domains/report/composables/useFinalReport'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { isTripOwner, OWNER_ONLY_MESSAGE } from '@/domains/trip/types'
+import { ApiError } from '@/shared/api/client'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { formatWon } from '@/shared/utils/format'
 import { formatLongDay } from '@/shared/utils/date'
@@ -73,6 +75,13 @@ const diff = computed(() => {
 
 /* 결산 확인 시트 — 홈의 "결산하기"에서 ?complete=1 로 진입해도 열린다 */
 const confirmOpen = ref(route.query.complete === '1')
+/** 결산과 재개는 만든 사람만 한다. 주소로 바로 들어왔거나 보던 중 역할이 바뀌어도 막는다. */
+const owner = computed(() => isTripOwner(trip.value))
+watch(
+  () => confirmOpen.value && !owner.value,
+  (blocked) => blocked && closeConfirm(),
+  { immediate: true },
+)
 function closeConfirm() {
   confirmOpen.value = false
   if (route.query.complete) router.replace({ query: {} })
@@ -87,8 +96,9 @@ async function setCompleted(completed: boolean) {
       confirmOpen.value = false
       await router.replace({ path: '/done', query: { type: 'complete' } })
     }
-  } catch {
-    actionError.value = completed
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'TRIP_PERMISSION_DENIED') actionError.value = OWNER_ONLY_MESSAGE
+    else actionError.value = completed
       ? '여행을 완료하지 못했어요. 최신 상태를 확인하고 다시 시도해 주세요.'
       : '여행을 다시 시작하지 못했어요. 최신 상태를 확인하고 다시 시도해 주세요.'
   } finally {
@@ -109,8 +119,8 @@ async function setCompleted(completed: boolean) {
     />
 
     <section v-if="trip.status === 'ONGOING'" class="checkpoint">
-      <p>지금은 중간 점검이에요.<br />여행을 마치면 결산이 확정돼요.</p>
-      <button type="button" @click="confirmOpen = true">결산하기</button>
+      <p>지금은 중간 점검이에요.<br /><template v-if="owner">여행을 마치면 결산이 확정돼요.</template><template v-else>결산은 여행을 만든 사람이 할 수 있어요.</template></p>
+      <button v-if="owner" type="button" @click="confirmOpen = true">결산하기</button>
     </section>
     <p v-else-if="trip.status === 'PLANNING'" class="planning-note">여행이 시작되면 결산할 수 있어요.</p>
     <p v-else-if="finalNote" class="planning-note" :role="finalReport.error.value ? 'alert' : undefined">
@@ -166,7 +176,7 @@ async function setCompleted(completed: boolean) {
 
     <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
     <button
-      v-if="trip.status === 'COMPLETED'"
+      v-if="trip.status === 'COMPLETED' && owner"
       type="button"
       class="reopen"
       :disabled="pending"
@@ -174,6 +184,7 @@ async function setCompleted(completed: boolean) {
     >
       여행 다시 시작하기
     </button>
+    <p v-else-if="trip.status === 'COMPLETED'" class="planning-note">여행을 다시 시작하는 것은 만든 사람만 할 수 있어요.</p>
 
     <BottomSheet v-if="confirmOpen" title="여행을 결산할까요?" subtitle="결산 후에는 예산을 볼 수만 있어요." @close="closeConfirm">
       <ul class="confirm-lines">

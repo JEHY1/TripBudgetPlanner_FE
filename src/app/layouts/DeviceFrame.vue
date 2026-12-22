@@ -3,6 +3,8 @@
  * 데스크톱(≥768px)에서는 시안과 같은 360×800 휴대폰 프레임 안에,
  * 모바일에서는 프레임 없이 전체 화면으로 앱을 보여준다.
  */
+/** `blocked`면 화면과 시트를 누르거나 초점을 옮길 수 없다. */
+withDefaults(defineProps<{ blocked?: boolean }>(), { blocked: false })
 </script>
 
 <template>
@@ -15,7 +17,7 @@
           <span class="battery"><span /></span>
         </span>
       </div>
-      <div class="screen">
+      <div class="screen" :inert="blocked || undefined">
         <slot />
         <!-- 바텀시트·토스트가 Teleport 되는 레이어 -->
         <div id="overlay-root" class="overlay-root" />

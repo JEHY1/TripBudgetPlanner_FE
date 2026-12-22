@@ -281,7 +281,7 @@ const pendingTripName = computed(() => {
 
 <template>
   <div ref="section" class="content no-scrollbar">
-    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 예산에 더하려면 여행을 다시 시작해 주세요.</p>
+    <p v-if="completed" class="notice">완료한 여행이라 보기만 할 수 있어요. 여행을 다시 시작해야 예산에 더할 수 있어요.</p>
 
     <section class="card conditions" aria-label="비교할 조건">
       <p class="trip">

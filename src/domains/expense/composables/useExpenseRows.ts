@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useRecorder } from './useRecorder'
 import { COMMON_COSTS, EXPENSE_CATEGORIES } from '../constants'
 import type { CommonCostKey, Expense } from '../types'
 import type { IconName } from '@/shared/components/icon/icons'
@@ -45,8 +46,9 @@ function workspacePlaces() {
 /**
  * 소비 한 줄. 장소 소비는 장소 이름을 제목으로 쓰고 영수증 상호를 덧붙인다.
  * 장소가 없으면 '기타' 같은 공통 비용 이름 대신 상호를 제목으로 쓴다.
+ * `recorder`는 기록한 사람 문장이다(`useRecorder`).
  */
-export function toExpenseRow(expense: Expense, withDate = true): ExpenseRow {
+export function toExpenseRow(expense: Expense, withDate = true, recorder: string | null = null): ExpenseRow {
   const category = EXPENSE_CATEGORIES[expense.category]
   const merchant = expense.merchantName || null
   const merchantAsName = merchant !== null && expense.tripPlaceId === null
@@ -54,6 +56,7 @@ export function toExpenseRow(expense: Expense, withDate = true): ExpenseRow {
     withDate ? formatMonthDay(expense.spentOn) : null,
     merchantAsName ? null : merchant,
     category.label,
+    recorder,
     expense.memo || null,
   ]
   return {
@@ -76,6 +79,7 @@ export function matchesExpenseKeyword(expense: Expense, keyword: string): boolea
 export function useExpenseRows() {
   const { current } = storeToRefs(useTripStore())
 
+  const { recorderOf } = useRecorder()
   const sorted = computed(() =>
     [...current.value.expenses].sort(
       (a, b) =>
@@ -84,7 +88,7 @@ export function useExpenseRows() {
         b.id.localeCompare(a.id),
     ),
   )
-  const rows = computed(() => sorted.value.map((e) => toExpenseRow(e)))
+  const rows = computed(() => sorted.value.map((e) => toExpenseRow(e, true, recorderOf(e)?.text)))
 
   return { sorted, rows }
 }

@@ -1,6 +1,7 @@
 import { ApiError, apiRequest, apiRequestWithMeta } from '@/shared/api/client'
 import { sendWithTransportRetry } from '@/shared/api/idempotency'
 import type { Expense, ExpenseCategory } from '@/domains/expense/types'
+import type { ActorDto } from '@/domains/trip/api'
 
 export type ReceiptStatus =
   | 'UPLOADED'
@@ -42,6 +43,10 @@ export interface ReceiptDto {
   confidence?: Record<string, number> | null
   /** 같은 이미지/비슷한 날짜·금액 후보가 있다는 힌트. 차단하지 않는다. */
   possibleDuplicate: boolean
+  /** 올린 사람. 여행 공유 전의 서버에는 없다. */
+  uploadedBy?: ActorDto | null
+  /** 취소와 사진 삭제를 할 수 있는지. 없으면 지금처럼 할 수 있는 것으로 본다. */
+  canDelete?: boolean
 }
 
 /** 계약 `ReceiptConfirm`. 사용자가 확인·수정한 값으로 소비 1건을 만든다. */
