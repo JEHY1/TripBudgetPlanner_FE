@@ -1,4 +1,4 @@
-import type { NotificationType, PushSubscriptionCreateDto } from './api'
+import type { NotificationDto, NotificationType, PushSubscriptionCreateDto } from './api'
 
 /** 서비스 워커 파일 경로(`public/sw.js`). 범위는 앱 전체(`/`) */
 export const SERVICE_WORKER_URL = '/sw.js'
@@ -178,6 +178,15 @@ export const NOTIFICATION_TARGET_PATH: Record<NotificationType, string> = {
   BUDGET_80_PERCENT: '/budget',
   BUDGET_EXCEEDED: '/budget',
   DAILY_TARGET_EXCEEDED: '/report',
+  // 초대는 번호가 있어야 열 수 있다(`invitationPath`). 번호가 없으면 받은 초대가 있는 알림함을 연다.
+  TRIP_INVITATION: '/notifications',
+  TRIP_OWNERSHIP_TRANSFERRED: '/',
+}
+
+/** 초대 알림이 여는 초대 화면. 번호가 없거나 모양이 다르면 null */
+export function invitationPath(notification: Pick<NotificationDto, 'payload'>): string | null {
+  const id = notification.payload?.invitationId
+  return typeof id === 'string' && /^[0-9]+$/.test(id) ? `/invitations/${id}` : null
 }
 
 /** 알림 종류의 이동 화면. 모르는 종류면 홈 */

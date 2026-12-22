@@ -720,6 +720,17 @@ export const useTripStore = defineStore('trip', () => {
     return request
   }
 
+  /** 초대로 참여한 여행을 목록에 넣고 연다. 실패하면 앱의 다시 시도 화면(`loadError`)이 뜬다. */
+  async function enterTrip(tripId: string) {
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    // 처음 불러오는 중이면 참여하기 전의 목록일 수 있어 끝난 뒤 다시 읽는다.
+    await initialization?.catch(() => undefined)
+    assertOwner(requestOwner)
+    currentId.value = tripId
+    await initialize(requestOwner, true)
+  }
+
   async function loadRegions(force = false): Promise<RegionDto[]> {
     if (regions.value.length > 0 && !force) return regions.value
     if (regionRequest) return regionRequest
@@ -1496,6 +1507,7 @@ export const useTripStore = defineStore('trip', () => {
     checkTripAfterNotFound,
     refreshInBackground,
     dropTrip,
+    enterTrip,
     setMemberCount,
     workspaces,
     current,

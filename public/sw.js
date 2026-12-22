@@ -30,13 +30,15 @@ function readMessage(data) {
 
 /**
  * 알림 클릭 때 열 앱 주소. 앱의 `/push-open` 경로가 여행을 고르고 종류별 화면(리포트·예산)으로 보낸다.
- * @param {{ notificationId?: string, type?: string, tripId?: string | null } | undefined} data
+ * 초대는 아직 내 여행이 아니라 `invitationId`로 초대 화면을 연다(이전 서버는 보내지 않는다).
+ * @param {{ notificationId?: string, type?: string, tripId?: string | null, invitationId?: string } | undefined} data
  */
 function targetUrl(data) {
   const params = new URLSearchParams()
   if (data && data.notificationId) params.set('notificationId', String(data.notificationId))
   if (data && data.type) params.set('type', String(data.type))
   if (data && data.tripId) params.set('tripId', String(data.tripId))
+  if (data && data.invitationId) params.set('invitationId', String(data.invitationId))
   const query = params.toString()
   return query ? `/push-open?${query}` : '/notifications'
 }

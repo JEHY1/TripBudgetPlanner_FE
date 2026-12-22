@@ -11,7 +11,8 @@ import type { NotificationDto, NotificationType } from '@/domains/notification/a
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useToast } from '@/shared/composables/useToast'
-import { NOTIFICATION_TARGET_PATH } from '@/domains/notification/webPush'
+import ReceivedInvitations from '@/domains/sharing/components/ReceivedInvitations.vue'
+import { invitationPath, NOTIFICATION_TARGET_PATH } from '@/domains/notification/webPush'
 
 /**
  * 타입별 아이콘·이동 화면. 일일 리포트 스냅샷 화면은 따로 두지 않고 리포트 탭(실시간 집계)으로 보낸다.
@@ -22,6 +23,8 @@ const TYPE_META: Record<NotificationType, { icon: IconName; label: string; to: s
   BUDGET_80_PERCENT: { icon: 'wallet', label: '예산 80% 사용', to: NOTIFICATION_TARGET_PATH.BUDGET_80_PERCENT },
   BUDGET_EXCEEDED: { icon: 'wallet', label: '예산 초과', to: NOTIFICATION_TARGET_PATH.BUDGET_EXCEEDED },
   DAILY_TARGET_EXCEEDED: { icon: 'flag', label: '하루 권장액 초과', to: NOTIFICATION_TARGET_PATH.DAILY_TARGET_EXCEEDED },
+  TRIP_INVITATION: { icon: 'people', label: '여행 초대', to: NOTIFICATION_TARGET_PATH.TRIP_INVITATION },
+  TRIP_OWNERSHIP_TRANSFERRED: { icon: 'people', label: '여행 넘겨받음', to: NOTIFICATION_TARGET_PATH.TRIP_OWNERSHIP_TRANSFERRED },
 }
 const FALLBACK_META = { icon: 'more' as IconName, label: '알림', to: '/' }
 
@@ -55,12 +58,22 @@ function timeText(iso: string) {
 /** 읽음 처리 후 관련 여행으로 바꿔 해당 화면을 연다. 표시 문구는 서버 `title`/`body`를 그대로 쓴다. */
 async function open(item: NotificationDto) {
   void store.markRead(item.id).catch(() => undefined)
+  if (item.type === 'TRIP_INVITATION') {
+    // 초대한 여행은 아직 내 여행이 아니므로 고르지 않고 초대 화면을 연다.
+    const path = invitationPath(item)
+    if (path) await router.push(path)
+    else toast.show('초대 정보를 찾을 수 없어요. 받은 초대에서 확인해 주세요.')
+    return
+  }
   const target = metaOf(item).to
   const userId = auth.user?.id
   if (item.tripId && userId) {
     try {
       await tripStore.initialize(userId)
-      if (!tripStore.trips.some((trip) => trip.id === item.tripId)) {
+      const listed = () => tripStore.trips.some((trip) => trip.id === item.tripId)
+      // 앱을 켜 둔 사이 참여했거나 넘겨받은 여행이면 목록과 역할이 낡았다.
+      if (item.type === 'TRIP_OWNERSHIP_TRANSFERRED' || !listed()) await tripStore.refreshTripList()
+      if (!listed()) {
         toast.show('삭제했거나 찾을 수 없는 여행의 알림이에요.')
         return
       }
@@ -71,6 +84,7 @@ async function open(item: NotificationDto) {
     }
   }
   await router.push(target)
+  if (item.type === 'TRIP_OWNERSHIP_TRANSFERRED') toast.show('이제 이 여행을 관리해요. 여행 정보 변경과 결산, 멤버 관리를 할 수 있어요.', 4000)
 }
 
 function goBack() {
@@ -83,6 +97,7 @@ function goBack() {
   <FullScreenLayout tone="bg">
     <SubPageHeader title="알림" @back="goBack" />
     <div class="content no-scrollbar">
+      <ReceivedInvitations />
       <p v-if="loaded && unreadCount > 0" class="summary">안 읽은 알림 {{ unreadCount }}개</p>
 
       <div v-if="error && items.length === 0" class="state" role="alert">

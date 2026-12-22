@@ -29,8 +29,11 @@ beforeEach(async () => {
   items = []
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (_url: string, init: RequestInit = {}) =>
-      init.method === 'PATCH'
+    vi.fn(async (url: string, init: RequestInit = {}) =>
+      // 여행 공유가 없는 이전 서버
+      url.includes('/trip-sharing')
+        ? json({ code: 'RESOURCE_NOT_FOUND' }, 404)
+        : init.method === 'PATCH'
         ? json({ ...(items[0] as object), readAt: '2026-12-20T01:00:00Z' })
         : json({ items, nextCursor: null, unreadCount: items.length }),
     ),

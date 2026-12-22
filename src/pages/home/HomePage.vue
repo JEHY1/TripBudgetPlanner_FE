@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import TripHeroCard from './components/TripHeroCard.vue'
@@ -12,6 +12,7 @@ import TripMembersCard from './components/TripMembersCard.vue'
 import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { isTripOwner, isTripShared } from '@/domains/trip/types'
+import { useSharingStore } from '@/domains/sharing/stores/sharingStore'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
@@ -60,10 +61,16 @@ const stage = computed(() => {
   }
 })
 
-/** 함께 쓰는 여행이면 멤버 화면으로 가는 카드. 혼자 쓰는 여행에는 없다. */
+const sharing = useSharingStore()
+// 화면을 늦추지 않게 그린 뒤에 확인한다. 쓸 수 없으면 카드가 나오지 않을 뿐이다.
+onMounted(() => void sharing.ensure())
+
+/** 멤버 화면으로 가는 카드. 혼자 쓰는 여행이면 초대할 수 있을 때만 보여 준다. */
 const membersCard = computed(() => {
-  if (!isTripShared(trip.value)) return null
   const owner = isTripOwner(trip.value)
+  if (!isTripShared(trip.value)) {
+    return owner && sharing.available ? { title: '함께하기', sub: '함께 여행할 사람을 초대해 보세요' } : null
+  }
   return {
     title: `함께하는 사람 ${trip.value.memberCount}명`,
     sub: owner ? '내가 만든 여행이에요' : trip.value.owner ? `${trip.value.owner.nickname} 님이 만든 여행이에요` : '초대받아 함께하는 여행이에요',

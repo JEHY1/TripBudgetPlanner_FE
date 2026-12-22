@@ -37,3 +37,87 @@ export function removeMember(tripId, userId) {
 export function leaveTrip(tripId) {
   return apiRequest(`${membersPath(tripId)}/me`, { method: 'DELETE' })
 }
+
+/**
+ * @typedef {'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED' | 'EXPIRED'} InvitationStatus
+ *
+ * @typedef {object} SentInvitation 만든 사람이 보낸 대기 중 초대
+ * @property {string} id
+ * @property {'USER' | 'LINK'} channel
+ * @property {InvitationStatus} status
+ * @property {{ nickname: string, loginIdMasked: string } | null} invitee 링크 초대면 null
+ * @property {string} createdAt
+ * @property {string} expiresAt
+ *
+ * @typedef {{ name: string, startDate: string, endDate: string }} InvitedTrip 초대받은 사람에게 보여 주는 여행 정보
+ *
+ * @typedef {object} ReceivedInvitation
+ * @property {string} id
+ * @property {InvitationStatus} status
+ * @property {string} expiresAt
+ * @property {InvitedTrip | null} trip 여행이 삭제됐으면 null(상태는 CANCELLED)
+ * @property {{ nickname: string | null }} inviter 초대한 사람이 탈퇴했으면 닉네임이 null
+ *
+ * @typedef {'INVITABLE' | 'ALREADY_MEMBER' | 'ALREADY_INVITED' | 'SELF'} InviteeStatus
+ * @typedef {{ tripId: string, alreadyMember: boolean, trip: import('@/domains/trip/api').TripDto }} JoinResult
+ */
+
+/** @param {string} tripId */
+const sentPath = (tripId) => `/trips/${encodeURIComponent(tripId)}/invitations`
+/** @param {string} invitationId */
+const receivedPath = (invitationId) => `/invitations/${encodeURIComponent(invitationId)}`
+
+/** 여행 공유를 쓸 수 있는지. 이 API가 없는 이전 서버는 404다. @param {AbortSignal} signal */
+export function getSharingStatus(signal) {
+  return apiRequest('/trip-sharing', { signal })
+}
+
+/**
+ * 아이디가 정확히 같은 사람의 닉네임을 확인한다.
+ * @param {string} tripId @param {string} loginId
+ * @returns {Promise<{ loginId: string, nickname: string, status: InviteeStatus }>}
+ */
+export function lookupInvitee(tripId, loginId) {
+  return apiRequest(`/trips/${encodeURIComponent(tripId)}/invitee-lookup`, { method: 'POST', body: { loginId } })
+}
+
+/** @param {string} tripId @param {string} loginId @param {string} key @param {AbortSignal} signal @returns {Promise<SentInvitation>} */
+export function createInvitation(tripId, loginId, key, signal) {
+  return apiRequest(sentPath(tripId), { method: 'POST', body: { loginId }, headers: { 'Idempotency-Key': key }, signal })
+}
+
+/** @param {any} response */
+function itemsOf(response) {
+  if (!Array.isArray(response?.items)) throw new Error('INVALID_API_RESPONSE')
+  return response.items
+}
+
+/** 보낸 초대 중 대기 중인 것(만든 사람만). @param {string} tripId @returns {Promise<SentInvitation[]>} */
+export async function listSentInvitations(tripId) {
+  return itemsOf(await apiRequest(sentPath(tripId)))
+}
+
+/** 이미 취소했거나 만료됐으면 204다. @param {string} tripId @param {string} invitationId @returns {Promise<void>} */
+export function cancelInvitation(tripId, invitationId) {
+  return apiRequest(`${sentPath(tripId)}/${encodeURIComponent(invitationId)}`, { method: 'DELETE' })
+}
+
+/** 받은 초대 중 대기 중인 것. @returns {Promise<ReceivedInvitation[]>} */
+export async function listReceivedInvitations() {
+  return itemsOf(await apiRequest('/invitations/received'))
+}
+
+/** @param {string} invitationId @returns {Promise<ReceivedInvitation>} */
+export function getInvitation(invitationId) {
+  return apiRequest(receivedPath(invitationId))
+}
+
+/** @param {string} invitationId @param {string} key @param {AbortSignal} signal @returns {Promise<JoinResult>} */
+export function acceptInvitation(invitationId, key, signal) {
+  return apiRequest(`${receivedPath(invitationId)}/accept`, { method: 'POST', headers: { 'Idempotency-Key': key }, signal })
+}
+
+/** @param {string} invitationId @returns {Promise<void>} */
+export function declineInvitation(invitationId) {
+  return apiRequest(`${receivedPath(invitationId)}/decline`, { method: 'POST' })
+}

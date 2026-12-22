@@ -47,6 +47,24 @@ export const expenseOf = (id, over = {}) => ({
 })
 export const userActor = (person) => ({ state: 'USER', ...person })
 
+export const invitationOf = (id, over = {}) => ({
+  id,
+  status: 'PENDING',
+  expiresAt: '2099-01-10T00:00:00Z',
+  trip: { name: '제주', startDate: '2099-01-10', endDate: '2099-01-13' },
+  inviter: { nickname: '지수' },
+  ...over,
+})
+export const sentOf = (id, over = {}) => ({
+  id,
+  channel: 'USER',
+  status: 'PENDING',
+  invitee: { nickname: '서연', loginIdMasked: 'se***' },
+  createdAt: '2099-01-03T00:00:00Z',
+  expiresAt: '2099-01-10T00:00:00Z',
+  ...over,
+})
+
 const budgetOf = (trip) => ({
   budget: trip.budget,
   initialBudget: trip.initialBudget,
@@ -69,6 +87,9 @@ export const server = {
   /** @type {Record<string, (request: any) => any>} "GET /경로"의 답을 바꾼다 */ routes: {},
   /** @type {{ call: string, body: any, key: string | null, version: string | null }[]} */ calls: [],
   signedIn: true,
+  /** null이면 여행 공유 API가 없는 이전 서버 */ sharing: /** @type {'AVAILABLE' | 'UNAVAILABLE' | null} */ (null),
+  /** @type {any[]} */ sent: [],
+  /** @type {any[]} */ received: [],
 }
 
 /** @param {string} call */
@@ -84,6 +105,12 @@ function reply(request) {
   if (call === 'GET /regions' || call === 'GET /attraction-types') return json([])
   if (call === 'GET /notifications') return json({ items: [], nextCursor: null, unreadCount: 0 })
   if (call === 'GET /trips') return json({ items: server.trips, totalPages: 1 })
+  if (server.sharing) {
+    if (call === 'GET /trip-sharing') return json({ status: server.sharing, maxMembers: 8, invitationValidDays: 7 })
+    if (call === 'GET /invitations/received') return json({ items: server.received.filter((item) => item.status === 'PENDING') })
+    const one = server.received.find((item) => call === `GET /invitations/${item.id}`)
+    if (one) return json(one)
+  }
   const [, method, tripId, rest = ''] = /^(\w+) \/trips\/([^/]+)(\/.*)?$/.exec(call) ?? []
   const trip = server.trips.find((item) => item.id === tripId)
   if (!trip) return problem(404, 'RESOURCE_NOT_FOUND')
@@ -95,11 +122,12 @@ function reply(request) {
   if (method === 'GET' && rest === '/members') {
     return json({ items: server.members[tripId] ?? [], maxMembers: 8, pendingInvitationCount: null })
   }
+  if (server.sharing && method === 'GET' && rest === '/invitations') return json({ items: server.sent })
   return problem(404, 'RESOURCE_NOT_FOUND')
 }
 
 export function setUpServer() {
-  Object.assign(server, { trips: [memberTrip('11'), ownerTrip('12')], expenses: {}, members: {}, routes: {}, calls: [], signedIn: true })
+  Object.assign(server, { trips: [memberTrip('11'), ownerTrip('12')], expenses: {}, members: {}, routes: {}, calls: [], signedIn: true, sharing: null, sent: [], received: [] })
   localStorage.clear()
   sessionStorage.clear()
   vi.stubGlobal(
