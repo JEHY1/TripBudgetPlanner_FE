@@ -1,3 +1,5 @@
+// 라우터보다 먼저 초대 토큰을 주소에서 지운다. 순서를 바꾸지 않는다.
+import '@/app/inviteEntry'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from '@/app/App.vue'

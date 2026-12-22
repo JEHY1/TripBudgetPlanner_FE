@@ -4,6 +4,7 @@ import { ApiError, apiRequest, apiRequestWithMeta, limitRequest, renewAccessToke
 import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
 import { clearPendingAddition, readPendingAddition } from '@/domains/transport/pendingAddition'
+import { clearInviteToken } from '@/domains/sharing/inviteToken'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAuthStore } from './authStore'
 import { useDraftStore } from './draftStore'
@@ -107,7 +108,10 @@ export const useWithdrawalStore = defineStore('withdrawal', () => {
     const drafts = useDraftStore()
     const wasSignedIn = auth.user?.id === userId
     if (wasSignedIn || drafts.draft?.userId === userId) drafts.clear()
-    if (wasSignedIn) auth.clearSession()
+    if (wasSignedIn) {
+      auth.clearSession()
+      clearInviteToken()
+    }
     useTripStore().forgetLocalData(userId)
     useChatStore().forgetLocalData(userId)
     if (readPendingAddition(userId)) clearPendingAddition()

@@ -2,6 +2,7 @@ import type { Router } from 'vue-router'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useWithdrawalStore } from '@/domains/auth/stores/withdrawalStore'
 import { useDraftStore } from '@/domains/auth/stores/draftStore'
+import { clearInviteToken } from '@/domains/sharing/inviteToken'
 import { configureSessionExpiredHandler } from '@/shared/api/client'
 import { openLoginAfterWithdrawal } from './withdrawalExit'
 
@@ -26,6 +27,7 @@ export function installSessionExpiredHandler(router: Router) {
     // 화면 상태를 비우기 전에 보관한다.
     useDraftStore().capture(auth.user.id, redirect)
     auth.clearSession()
+    clearInviteToken()
     if (name !== 'login' && name !== 'register') {
       void router.replace({ name: 'login', query: { redirect, session: reason } })
     }

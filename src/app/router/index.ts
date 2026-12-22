@@ -31,6 +31,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/trips/:tripId/edit', name: 'edit-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
   { path: '/trips/:tripId/members', name: 'trip-members', component: () => import('@/pages/members/MembersPage.vue') },
   { path: '/invitations/:invitationId', name: 'invitation', component: () => import('@/pages/invitation/InvitationPage.vue') },
+  { path: '/invite', name: 'invite', component: () => import('@/pages/invite/InvitePage.vue') },
   { path: '/done', name: 'done', component: () => import('@/pages/done/DonePage.vue') },
   { path: '/account', name: 'account', component: () => import('@/pages/account/AccountPage.vue') },
   { path: '/notifications', name: 'notifications', component: () => import('@/pages/notifications/NotificationsPage.vue') },
@@ -58,6 +59,13 @@ router.beforeEach(async (to) => {
         ? redirect
         : '/'
     if (authenticated) return safeRedirect
+    return true
+  }
+
+  if (to.name === 'invite') {
+    // 토큰은 `inviteEntry`가 이미 옮겼다. 앱 안의 이동으로 들어온 주소에도 남기지 않는다.
+    if (to.hash) return { name: 'invite', replace: true }
+    if (auth.user) useTripStore().setOwner(auth.user.id)
     return true
   }
 

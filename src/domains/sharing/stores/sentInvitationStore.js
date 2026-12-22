@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError } from '@/shared/api/client'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { cancelInvitation, createInvitation, listSentInvitations, lookupInvitee } from '../api'
+import { cancelInvitation, createInvitation, createInviteLink, listSentInvitations, lookupInvitee } from '../api'
 import { createIdempotentSender } from '../send'
 
 /** 만든 사람이 보낸 대기 중 초대. 멤버 화면이 열려 있는 동안 쓴다. */
@@ -14,6 +14,7 @@ export const useSentInvitationStore = defineStore('sentInvitations', () => {
   const failed = ref(false)
   let sequence = 0
   const sender = createIdempotentSender()
+  const linkSender = createIdempotentSender()
 
   /** @param {string} id */
   async function load(id) {
@@ -62,6 +63,18 @@ export const useSentInvitationStore = defineStore('sentInvitations', () => {
     }
   }
 
+  /** 초대 링크를 만들고 토큰을 돌려준다. 토큰은 목록에 남기지 않는다. @param {string} id @returns {Promise<string>} */
+  async function createLink(id) {
+    try {
+      const { token, ...created } = await linkSender.run(id, (key, signal) => createInviteLink(id, key, signal))
+      if (tripId.value === id) items.value = [created, ...items.value.filter((item) => item.id !== created.id)]
+      return token
+    } catch (error) {
+      await refreshRole(error)
+      throw error
+    }
+  }
+
   /** @param {string} invitationId */
   async function cancel(invitationId) {
     const id = tripId.value
@@ -88,7 +101,8 @@ export const useSentInvitationStore = defineStore('sentInvitations', () => {
   function reset() {
     clear()
     sender.reset()
+    linkSender.reset()
   }
 
-  return { tripId, items, loading, loaded, failed, load, lookup, invite, cancel, reset }
+  return { tripId, items, loading, loaded, failed, load, lookup, invite, createLink, cancel, reset }
 })

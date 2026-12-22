@@ -15,7 +15,11 @@ export function installPageCacheGuard(
   location: Pick<Location, 'replace' | 'reload'> = window.location,
 ) {
   const root = document.documentElement
-  const isPublicPage = () => ['login', 'register'].includes(String(router.currentRoute.value.name))
+  const isPublicPage = () => {
+    const name = String(router.currentRoute.value.name)
+    // 로그인하지 않고 연 초대 화면에는 가릴 것이 없고, 로그인 화면으로 보내면 초대가 끊긴다.
+    return ['login', 'register'].includes(name) || (name === 'invite' && !useAuthStore().user)
+  }
 
   window.addEventListener('pagehide', (event) => {
     if (event.persisted && !isPublicPage()) root.classList.add(SESSION_CHECK_CLASS)

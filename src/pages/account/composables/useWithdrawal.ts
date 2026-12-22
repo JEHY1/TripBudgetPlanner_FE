@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { openLoginAfterWithdrawal } from '@/app/withdrawalExit'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useWithdrawalStore, type WithdrawalOutcome } from '@/domains/auth/stores/withdrawalStore'
+import { clearInviteToken } from '@/domains/sharing/inviteToken'
 import { ApiError } from '@/shared/api/client'
 
 /** 이보다 긴 `Retry-After`는 잘못된 값으로 보고 시간을 말하지 않는다(서버 제한은 15분). */
@@ -50,6 +51,7 @@ export function useWithdrawal(onSettled: () => void) {
     if (error.status === 401) {
       // refresh도 401: 세션이 끝났거나 다른 곳에서 이미 탈퇴했다. 어느 쪽인지 몰라 기기 데이터는 지우지 않는다.
       useAuthStore().clearSession()
+      clearInviteToken()
       await router.replace({ name: 'login', query: { redirect: '/account', session: 'expired' } })
       return
     }
