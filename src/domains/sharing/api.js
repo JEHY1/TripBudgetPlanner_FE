@@ -55,8 +55,8 @@ export function leaveTrip(tripId) {
  * @property {string} id
  * @property {InvitationStatus} status
  * @property {string} expiresAt
- * @property {InvitedTrip} trip
- * @property {{ nickname: string }} inviter
+ * @property {InvitedTrip | null} trip 여행이 삭제됐으면 null(상태는 CANCELLED)
+ * @property {{ nickname: string | null }} inviter 초대한 사람이 탈퇴했으면 닉네임이 null
  *
  * @typedef {'INVITABLE' | 'ALREADY_MEMBER' | 'ALREADY_INVITED' | 'SELF'} InviteeStatus
  * @typedef {{ tripId: string, alreadyMember: boolean, trip: import('@/domains/trip/api').TripDto }} JoinResult

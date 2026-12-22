@@ -29,7 +29,7 @@ const pending = ref(/** @type {'accept' | 'decline' | null} */ (null))
 const error = ref(/** @type {string | null} */ (null))
 const askingDecline = ref(false)
 
-const closed = computed(() => invitation.value && closedInvitationText(invitation.value.status))
+const closed = computed(() => invitation.value && closedInvitationText(invitation.value))
 /** 서버가 꺼져 있다고 답했을 때만 막는다. 확인하지 못했으면 누르게 두고 서버의 답을 따른다. */
 const turnedOff = computed(() => sharing.status === 'UNAVAILABLE')
 
@@ -113,7 +113,7 @@ function goBack() {
         <p>{{ closed.text }}</p>
         <button type="button" class="secondary" @click="router.replace('/')">내 여행 보기</button>
       </div>
-      <InvitationSummary v-else :inviter-nickname="invitation.inviter.nickname" :trip="invitation.trip" :expires-at="invitation.expiresAt" />
+      <InvitationSummary v-else :inviter-nickname="invitation.inviter?.nickname" :trip="invitation.trip" :expires-at="invitation.expiresAt" />
     </main>
     <footer v-if="invitation && !closed && !loadError" class="actions">
       <p v-if="error" class="error" role="alert">{{ error }}</p>

@@ -86,6 +86,12 @@ describe('서비스 워커', () => {
     },
   )
 
+  it('notificationclick: 초대는 초대 번호도 넘긴다', async () => {
+    const { self, dispatch } = loadServiceWorker()
+    await dispatch('notificationclick', { notification: { close: vi.fn(), data: { ...MESSAGE, type: 'TRIP_INVITATION', invitationId: '41' } } })
+    expect(self.clients.openWindow).toHaveBeenCalledWith('/push-open?notificationId=501&type=TRIP_INVITATION&tripId=12&invitationId=41')
+  })
+
   it('notificationclick: 열린 창이 없으면 새 창을 연다', async () => {
     const { self, dispatch } = loadServiceWorker()
     await dispatch('notificationclick', { notification: { close: vi.fn(), data: { ...MESSAGE, tripId: null } } })
