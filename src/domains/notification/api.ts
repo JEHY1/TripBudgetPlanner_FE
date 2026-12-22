@@ -1,6 +1,12 @@
 import { apiRequest } from '@/shared/api/client'
 
-export type NotificationType = 'DAILY_REPORT' | 'BUDGET_80_PERCENT' | 'BUDGET_EXCEEDED' | 'DAILY_TARGET_EXCEEDED'
+export type NotificationType =
+  | 'DAILY_REPORT'
+  | 'BUDGET_80_PERCENT'
+  | 'BUDGET_EXCEEDED'
+  | 'DAILY_TARGET_EXCEEDED'
+  | 'TRIP_INVITATION'
+  | 'TRIP_OWNERSHIP_TRANSFERRED'
 
 /** 계약 `Notification`. 화면 문구는 `type`별로 FE가 정할 수 있고, `payload`는 수치·리소스 ID만 담는다. */
 export interface NotificationDto {
@@ -9,6 +15,7 @@ export interface NotificationDto {
   tripId: string | null
   /** 일일 리포트 스냅샷 (`GET /trips/{tripId}/reports/daily`) 연결. 없으면 null */
   reportId: string | null
+  /** 서버의 중복 방지 키. 사람마다 같은 키가 있을 수 있어 알림을 구분할 때는 `id`를 쓴다. */
   dedupeKey: string
   title: string
   body: string

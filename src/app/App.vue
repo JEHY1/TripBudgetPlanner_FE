@@ -21,7 +21,7 @@ const { relocating } = useLostTrip()
 const showTripGate = computed(
   () =>
     auth.isAuthenticated &&
-    !['login', 'register', 'new-trip', 'account', 'chat'].includes(String(route.name)) &&
+    !['login', 'register', 'new-trip', 'account', 'chat', 'invitation'].includes(String(route.name)) &&
     (trips.loading || !!trips.loadError),
 )
 

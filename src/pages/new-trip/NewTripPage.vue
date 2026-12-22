@@ -6,6 +6,7 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import AmountEntryLayout from '@/shared/components/form/AmountEntryLayout.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
+import ReceivedInvitations from '@/domains/sharing/components/ReceivedInvitations.vue'
 import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import { usePinnedTrip } from '@/domains/trip/composables/usePinnedTrip'
@@ -69,7 +70,7 @@ const untouched = JSON.stringify(inputs())
 const isDirty = () => JSON.stringify(inputs()) !== untouched
 /** 여행이 하나도 없으면 다른 화면으로 가도 라우터가 이 화면으로 돌려보내 내용이 그대로 남는다. */
 const staysHere = (name: unknown) =>
-  tripStore.initialized && tripStore.trips.length === 0 && !['account', 'notifications', 'chat'].includes(String(name))
+  tripStore.initialized && tripStore.trips.length === 0 && !['account', 'notifications', 'chat', 'invitation'].includes(String(name))
 const leaving = useLeaveConfirm((to) => isDirty() && !staysHere(to.name))
 
 /* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
@@ -292,6 +293,9 @@ function markBudgetUndecided() {
     </SubPageHeader>
 
     <div v-if="step === 1" class="body">
+      <!-- 여행이 하나도 없으면 알림함으로 가는 길이 없으므로 받은 초대를 여기서 보여 준다.
+           새로고침하면 여행 목록을 읽기 전이므로 `initialized`는 보지 않는다. -->
+      <ReceivedInvitations v-if="!tripStore.trips.length" />
       <h2>어떤 여행을<br />떠나나요?</h2>
       <label class="name-field">
         여행 이름
