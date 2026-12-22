@@ -370,6 +370,13 @@ function goBack() {
         </template>
       </section>
 
+      <section class="form-card">
+        <h2>앱 사용법</h2>
+        <p class="tour-note">주요 기능을 1분 안팎으로 안내해 드려요.</p>
+        <!-- 뒤로 가기가 이 화면이 아니라 홈으로 가도록 기록을 바꾼다 -->
+        <button type="button" :disabled="pending" @click="router.replace({ name: 'home', query: { tour: '1' } })">튜토리얼 다시 보기</button>
+      </section>
+
       <p v-if="message" class="message" :class="{ error: messageIsError }" role="status">{{ message }}</p>
       <button class="logout" type="button" :disabled="pending" @click="logout">로그아웃</button>
       <div class="withdrawal-entry">
@@ -416,6 +423,10 @@ function goBack() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text-faint);
+}
+.tour-note {
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
 .push-notice p {
   padding: 10px 12px;

@@ -68,10 +68,7 @@ const inputs = () => ({
 })
 const untouched = JSON.stringify(inputs())
 const isDirty = () => JSON.stringify(inputs()) !== untouched
-/** 여행이 하나도 없으면 다른 화면으로 가도 라우터가 이 화면으로 돌려보내 내용이 그대로 남는다. */
-const staysHere = (name: unknown) =>
-  tripStore.initialized && tripStore.trips.length === 0 && !['account', 'notifications', 'chat', 'invitation'].includes(String(name))
-const leaving = useLeaveConfirm((to) => isDirty() && !staysHere(to.name))
+const leaving = useLeaveConfirm(isDirty)
 
 /* 세션이 만료되거나 새로고침해도 이어서 쓴다 */
 const draft = useSessionDraft(() => ({ ...inputs(), originalRegionId, lastCreateBody, idempotencyKey }))
@@ -293,7 +290,7 @@ function markBudgetUndecided() {
     </SubPageHeader>
 
     <div v-if="step === 1" class="body">
-      <!-- 여행이 하나도 없으면 알림함으로 가는 길이 없으므로 받은 초대를 여기서 보여 준다.
+      <!-- 여행이 하나도 없으면 새로 만들지 않고 초대에 참여할 수도 있으므로 받은 초대를 여기서도 보여 준다.
            새로고침하면 여행 목록을 읽기 전이므로 `initialized`는 보지 않는다. -->
       <ReceivedInvitations v-if="!tripStore.trips.length" />
       <h2>어떤 여행을<br />떠나나요?</h2>
@@ -327,7 +324,7 @@ function markBudgetUndecided() {
           <button type="button" :disabled="regionsLoading" @click="retryRegions">다시 시도</button>
         </p>
       </div>
-      <!-- 여행이 하나도 없으면 홈에 갈 수 없으므로 여기서도 들어갈 수 있게 한다 -->
+      <!-- 여행이 하나도 없으면 여행을 정하기 전에 물어볼 수 있게 한다 -->
       <ChatEntryCard v-if="tripStore.initialized && !tripStore.trips.length" class="chat-entry" />
     </div>
 

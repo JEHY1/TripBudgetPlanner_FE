@@ -22,11 +22,12 @@ const emit = defineEmits<{ center: [] }>()
 <template>
   <nav class="bottom-nav" aria-label="주요 화면">
     <template v-for="(item, index) in items" :key="item.key">
-      <button v-if="index === 2" type="button" class="center" :aria-label="centerLabel" @click="emit('center')">
+      <button v-if="index === 2" type="button" class="center" data-tour="record" :aria-label="centerLabel" @click="emit('center')">
         <span class="center-btn"><AppIcon name="plus" :stroke-width="2.4" /></span>
       </button>
       <RouterLink
         :to="item.to"
+        :data-tour="item.key === 'report' ? 'report' : undefined"
         class="tab"
         :class="{ active: item.key === activeKey }"
         :aria-current="item.key === activeKey ? 'page' : undefined"

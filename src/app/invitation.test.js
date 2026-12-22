@@ -213,14 +213,14 @@ describe('받은 초대', () => {
     expect(path()).toBe('/')
   })
 
-  it('여행이 하나도 없는 사람도 새 여행 화면에서 초대를 보고 참여한다', async () => {
+  it('여행이 하나도 없는 사람도 홈에서 초대를 보고 참여한다', async () => {
     server.trips = []
     server.routes[accept] = () => {
       server.trips = [memberTrip('31', { name: '제주' })]
       return json({ tripId: '31', alreadyMember: false, trip: server.trips[0] })
     }
     app = await openApp('/')
-    expect(path()).toBe('/trips/new')
+    expect(path()).toBe('/')
     app.root.querySelector('.received a').click()
     await settle()
     await press('참여하기')
