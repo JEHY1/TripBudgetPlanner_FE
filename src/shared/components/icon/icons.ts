@@ -30,7 +30,6 @@ export const ICONS = {
   chat: 'M21 11.5a8 8 0 0 1-8.5 7.9 9 9 0 0 1-3.4-.7L4 20l1.4-4.2A7.6 7.6 0 0 1 4 11.5 8 8 0 0 1 12.500 3.600 8 8 0 0 1 21 11.500Z M9 11.500h.01 M12.500 11.500h.01 M16 11.500h.01',
   send: 'M12 19V5 M6 11l6-6 6 6',
   info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v5 M12 8h.01',
-  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2',
 } as const
 
 export type IconName = keyof typeof ICONS

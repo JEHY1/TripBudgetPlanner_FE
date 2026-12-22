@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage.vue'
-import ChatHistoryPage from './ChatHistoryPage.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
+import { useAnswerToast } from '@/domains/chat/composables/useAnswerToast'
+import { useToast } from '@/shared/composables/useToast'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { setAccessToken } from '@/shared/api/client'
 import { button, createTestRouter, json, mountPages, settle, usePinia } from '@/test/mountPage'
@@ -18,8 +20,11 @@ import {
   tripWorkspace,
 } from '@/test/chatApi'
 
+const listTalks = (tripId) => json({ items: talks[tripId] ? [talks[tripId]] : [], nextCursor: null })
 const GUIDE_SEEN = 'enjoytrip:chat-guide:v1:user-a'
 let routes
+/** 여행 ID(또는 `none`)별 서버의 대화 */
+let talks
 let sent
 let page
 let router
@@ -30,14 +35,21 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.setItem(GUIDE_SEEN, '1')
   sent = []
-  routes = { 'GET /chat/status': () => json(chatStatus()) }
+  talks = {}
+  routes = {
+    'GET /chat/status': () => json(chatStatus()),
+    'GET /chat/conversations': listTalks,
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url, init) => {
       const path = url.replace(/^.*\/api\/v1/, '').replace(/\?.*$/, '')
       const call = `${init.method} ${path}`
       if (init.method === 'POST') sent.push({ path, body: JSON.parse(init.body) })
-      return routes[call] ? routes[call]() : problem(404, 'RESOURCE_NOT_FOUND')
+      if (!routes[call]) return problem(404, 'RESOURCE_NOT_FOUND')
+      const response = await routes[call](new URL(url, 'http://test').searchParams.get('tripId'))
+      if (call === 'POST /chat/messages' && response.ok) keepAnswer(JSON.parse(init.body), await response.clone().json())
+      return response
     }),
   )
   useAuthStore().user = { id: 'user-a', loginId: 'a', nickname: 'A' }
@@ -56,10 +68,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** 실제 서버처럼, 답을 준 질문은 그 여행의 대화에 남긴다. */
+function keepAnswer({ tripId }, { conversation, message }) {
+  talks[tripId ?? 'none'] ??= { ...conversation, tripId }
+  const path = `GET /chat/conversations/${conversation.id}/messages`
+  const before = routes[path]
+  routes[path] = async () => {
+    const page = before ? await (await before()).json() : { items: [], nextCursor: null }
+    return json({ ...page, items: [message, ...page.items] })
+  }
+}
 async function open(path = '/chat') {
-  router = createTestRouter({ chat: ChatPage, 'chat-history': ChatHistoryPage })
+  router = createTestRouter({ chat: ChatPage })
   page = await mountPages(router, path)
   return page
+}
+/** `t-1`의 대화를 서버에 둔다. */
+function openTalk() {
+  talks['t-1'] = chatConversation('c-1', { tripId: 't-1' })
+  routes['GET /chat/conversations/c-1/messages'] = () => json({ items: [chatMessage('m-1')], nextCursor: null })
+  routes['DELETE /chat/conversations/c-1'] = () => {
+    delete talks['t-1']
+    return new Response(null, { status: 204 })
+  }
 }
 const root = () => page.root
 const overlay = () => page.overlay
@@ -132,12 +163,6 @@ describe('답 표시', () => {
       expect(root().querySelector(selector).textContent).toContain(evil)
     }
     expect(root().querySelector('.scroller img, .scroller script, .scroller a, .scroller strong')).toBeNull()
-
-    routes['GET /chat/conversations'] = () => json({ items: [chatConversation('c-1', { title: evil })], nextCursor: null })
-    await router.push('/chat/history')
-    await settle()
-    expect(root().querySelector('.open b').textContent).toBe(evil)
-    expect(root().querySelector('.list img, .list script')).toBeNull()
   })
 
   it('아는 안내만 쉬운 말로 보여 주고 모르는 코드는 무시한다', async () => {
@@ -182,12 +207,11 @@ describe('답 표시', () => {
     expect(sources).toHaveLength(2)
   })
 
-  it('새 답은 낭독기에 알리고, 지난 대화를 열 때는 읽지 않는다', async () => {
-    await open()
+  it('새 답은 낭독기에 알리고, 이어지던 대화를 열 때는 읽지 않는다', async () => {
     const live = () => root().querySelector('[aria-live]').textContent
+    talks['t-1'] = chatConversation('c-5', { tripId: 't-1' })
     routes['GET /chat/conversations/c-5/messages'] = () => json({ items: [chatMessage('m-5')], nextCursor: null })
-    await useChatStore().openConversation(chatConversation('c-5'))
-    await settle()
+    await open()
     expect(root().textContent).toContain('답 m-5')
     expect(live()).toBe('')
     expect(root().querySelector('.bubble').closest('[aria-live], [role="log"], [role="status"]')).toBeNull()
@@ -202,26 +226,21 @@ describe('쓸 수 없을 때', () => {
     ['서비스 한도', { available: false, unavailableReason: 'SERVICE_LIMIT_REACHED' }, '오늘은 여행 도우미 이용이 모두 끝났어요'],
     ['모르는 이유', { available: false, unavailableReason: 'SOMETHING_NEW' }, '지금은 여행 도우미가 쉬고 있어요'],
     ['내 한도', { usage: { dailyLimit: 30, remaining: 0, resetsAt: '2099-01-01T15:00:00Z' } }, '오늘 물어볼 수 있는 횟수를 모두 썼어요'],
-  ])('%s: 입력을 막고 이유를 알리며 지난 대화는 보고 지울 수 있다', async (_name, over, text) => {
+  ])('%s: 입력을 막고 이유를 알리며 나눈 대화는 보고 지울 수 있다', async (_name, over, text) => {
     routes['GET /chat/status'] = () => json(chatStatus(over))
-    let items = [chatConversation('c-1')]
-    routes['GET /chat/conversations'] = () => json({ items, nextCursor: null })
-    routes['DELETE /chat/conversations/c-1'] = () => {
-      items = []
-      return new Response(null, { status: 204 })
-    }
+    openTalk()
     await open()
     expect(root().querySelector('.blocked').textContent).toContain(text)
     expect(composer().disabled).toBe(true)
     expect(root().textContent).not.toMatch(/NOT_CONFIGURED|SOMETHING_NEW|SERVICE_LIMIT/)
 
-    root().querySelector('[aria-label="지난 대화"]').click()
-    await settle()
-    root().querySelector('.remove').click()
+    expect(root().textContent).toContain('답 m-1')
+    root().querySelector('[aria-label="대화 지우기"]').click()
     await settle()
     button(overlay(), '지우기').click()
     await settle()
-    expect(root().textContent).toContain('아직 나눈 대화가 없어요.')
+    expect(root().textContent).not.toContain('답 m-1')
+    expect(root().textContent).toContain('무엇이 궁금하세요?')
   })
 
   it('백엔드에 챗봇이 아직 없으면(404) 준비 중이라고 알리고 다시 확인할 수 있다', async () => {
@@ -326,7 +345,8 @@ describe('카드 담기', () => {
     button(overlay(), '여행 t-1').click()
     await settle()
     expect(saves()).toHaveLength(1)
-    expect(root().textContent).toContain('여행 t-1 기준')
+    expect(root().querySelector('.add').textContent).toContain('담겨 있어요')
+    expect(root().textContent).toContain('여행 없이 답해요')
   })
 
   it('만든 여행이 없으면 여행 만들기로 안내한다', async () => {
@@ -354,77 +374,182 @@ describe('카드 담기', () => {
   })
 })
 
-describe('지난 대화', () => {
-  it('목록, 지난 메시지의 실패를 각각 알리고 다시 시도할 수 있다', async () => {
-    routes['GET /chat/conversations'] = () => problem(500, 'INTERNAL')
-    await open('/chat/history')
-    expect(root().querySelector('[role="alert"]').textContent).toContain('지난 대화를 불러오지 못했어요.')
-    routes['GET /chat/conversations'] = () => json({ items: [chatConversation('c-1')], nextCursor: null })
+describe('여행별 대화', () => {
+  /** 앱에서 여행을 바꾼다. 여행 정보를 불러오는 과정은 건너뛴다. */
+  async function switchTo(tripId) {
+    useTripStore().currentId = tripId
+    await settle()
+  }
+
+  it('여행을 바꾸는 동안 불러오는 중임을 알리고, 실패하면 다시 시도하고, 없으면 빈 상태로 시작한다', async () => {
+    openTalk()
+    await open()
+    expect(root().textContent).toContain('답 m-1')
+    const list = deferred()
+    routes['GET /chat/conversations'] = () => list.promise
+    await switchTo('t-2')
+    expect(root().textContent).not.toContain('답 m-1')
+    expect(root().textContent).toContain('대화를 불러오는 중이에요…')
+    expect(root().querySelector('.welcome')).toBeNull()
+    list.resolve(problem(500, 'INTERNAL'))
+    await settle()
+    expect(root().querySelector('.state[role="alert"]').textContent).toContain('대화를 불러오지 못했어요.')
+    expect(composer().disabled).toBe(true)
+    routes['GET /chat/conversations'] = listTalks
     button(root(), '다시 시도').click()
     await settle()
-    routes['GET /chat/conversations/c-1/messages'] = () => problem(500, 'INTERNAL')
-    button(root(), '대화 c-1').click()
-    await settle()
-    expect(root().querySelector('[role="alert"]').textContent).toContain('대화를 불러오지 못했어요.')
-    routes['GET /chat/conversations/c-1/messages'] = () => json({ items: [chatMessage('m-1')], nextCursor: null })
-    button(root(), '다시 시도').click()
-    await settle()
+    expect(root().querySelector('[role="alert"]')).toBeNull()
+    expect(root().textContent).toContain('무엇이 궁금하세요?')
+    expect(root().querySelector('[aria-label="대화 지우기"]')).toBeNull()
+    await switchTo('t-1')
     expect(root().textContent).toContain('답 m-1')
   })
 
-  it('되돌릴 수 없음을 확인한 뒤에만 모두 지운다', async () => {
-    let deleted = 0
-    routes['GET /chat/conversations'] = () => json({ items: [chatConversation('c-1')], nextCursor: null })
-    routes['DELETE /chat/conversations'] = () => {
-      deleted++
-      return new Response(null, { status: 204 })
-    }
-    await open('/chat/history')
-    button(root(), '모두 지우기').click()
-    await settle()
-    expect(overlay().textContent).toContain('되돌릴 수 없어요')
-    button(overlay(), '취소').click()
-    await settle()
-    expect(deleted).toBe(0)
-    button(root(), '모두 지우기').click()
-    await settle()
-    button(overlay(), '모두 지우기').click()
-    await settle()
-    expect(deleted).toBe(1)
-    expect(root().textContent).toContain('아직 나눈 대화가 없어요.')
-    expect(root().querySelector('.list').contains(document.activeElement)).toBe(true)
+  describe('뒤에서 갱신', () => {
+    const texts = () => [...root().querySelectorAll('.question')].map((item) => item.textContent.replace('내 질문: ', '').trim())
+    const reply = (...ids) => json({ items: ids.map((id) => chatMessage(id)).reverse(), nextCursor: null })
+
+    it('여행을 다시 고르면 받은 대화를 먼저 보여 주고, 쓰던 글을 둔 채 최신으로 바꾼다', async () => {
+      openTalk()
+      await open()
+      await switchTo('t-2')
+      const late = deferred()
+      routes['GET /chat/conversations/c-1/messages'] = () => late.promise
+      await switchTo('t-1')
+      expect(root().textContent).toContain('답 m-1')
+      expect(root().textContent).not.toContain('대화를 불러오는 중이에요…')
+      expect(composer().disabled).toBe(false)
+      await write('쓰던 글')
+      late.resolve(reply('m-1', 'm-2'))
+      await settle()
+      expect(root().textContent).toContain('답 m-2')
+      expect(composer().value).toBe('쓰던 글')
+    })
+
+    it('실패하면 대화를 남긴 채 알리고, 다시 시도할 수 있다', async () => {
+      openTalk()
+      await open()
+      await switchTo('t-2')
+      routes['GET /chat/conversations/c-1/messages'] = () => problem(500, 'INTERNAL')
+      await switchTo('t-1')
+      expect(root().textContent).toContain('답 m-1')
+      expect(root().querySelector('.stale').textContent).toContain('최신 대화를 확인하지 못했어요.')
+      expect(composer().disabled).toBe(false)
+      routes['GET /chat/conversations/c-1/messages'] = () => reply('m-1', 'm-2')
+      const retry = button(root().querySelector('.stale'), '다시 시도')
+      retry.focus()
+      retry.click()
+      await settle()
+      expect(root().querySelector('.stale')).toBeNull()
+      expect(root().textContent).toContain('답 m-2')
+      expect(root().querySelector('.scroller').contains(document.activeElement)).toBe(true)
+    })
+
+    it.each([
+      ['위쪽을 보고 있으면 보던 메시지를 그 자리에 둔다', 100, 300],
+      ['맨 아래를 보고 있으면 새 메시지까지 내린다', 600, 1200],
+    ])('%s', async (_name, scrollTop, expected) => {
+      openTalk()
+      await open()
+      const box = root().querySelector('.scroller')
+      // jsdom은 배치를 계산하지 않으므로, 갱신되면 보던 메시지가 200px 내려가는 화면을 흉내 낸다.
+      const grown = () => texts().length > 1
+      Object.defineProperty(box, 'scrollHeight', { get: () => (grown() ? 1200 : 1000) })
+      Object.defineProperty(box, 'clientHeight', { get: () => 400 })
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        const top = this === box ? 0 : (grown() ? 250 : 50)
+        return { top, bottom: top + 100 }
+      })
+      box.scrollTop = scrollTop
+      routes['GET /chat/conversations/c-1/messages'] = () => reply('m-1', 'm-2')
+      await useChatStore().loadThread()
+      await settle()
+      expect(box.scrollTop).toBe(expected)
+      vi.restoreAllMocks()
+    })
   })
 
-  it('답을 기다리는 첫 질문이 있으면 모두 지울 때 함께 지워진다고 알리고, 돌아온 화면에 오류를 남기지 않는다', async () => {
-    let finish = () => undefined
-    routes['GET /chat/conversations'] = () => json({ items: [chatConversation('c-1')], nextCursor: null })
-    routes['DELETE /chat/conversations'] = () => new Response(null, { status: 204 })
-    routes['POST /chat/messages'] = () => new Promise((resolve) => (finish = resolve))
-    await open('/chat')
-    button(root(), '예산은 어떻게 정해요?').click()
+  it('되돌릴 수 없음을 확인한 뒤에만 지금 보는 대화를 지우고, 기다리던 질문도 끝난다고 알린다', async () => {
+    openTalk()
+    await open()
+    await askAndGet(() => deferred().promise)
+    const remove = () => root().querySelector('[aria-label="대화 지우기"]')
+    remove().click()
     await settle()
-    root().querySelector('[aria-label="지난 대화"]').click()
-    await settle()
-    button(root(), '모두 지우기').click()
-    await settle()
+    expect(overlay().textContent).toContain('되돌릴 수 없어요')
+    expect(overlay().textContent).toContain('‘여행 t-1’ 대화만 지우고')
     expect(overlay().textContent).toContain('아직 답을 받지 못한 질문도 함께 지워져서')
-    button(overlay(), '모두 지우기').click()
+    button(overlay(), '취소').click()
     await settle()
-    finish(problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] }))
-    root().querySelector('[aria-label="뒤로"]').click()
+    expect(root().textContent).toContain('답 m-1')
+    remove().click()
     await settle()
-    expect(composer()).not.toBeNull()
-    expect(root().querySelector('[role="alert"]')).toBeNull()
+    button(overlay(), '지우기').click()
+    await settle()
+    expect(root().textContent).toContain('무엇이 궁금하세요?')
     expect(root().querySelector('.pending')).toBeNull()
+    expect(root().querySelector('.scroller').contains(document.activeElement)).toBe(true)
+  })
+
+  it('다른 여행에서 답을 기다리면 알리고, 그 대화로 갈 수 있다', async () => {
+    vi.spyOn(useTripStore(), 'selectTrip').mockImplementation(async (id) => void (useTripStore().currentId = id))
+    await open()
+    await askAndGet(() => deferred().promise)
+    await switchTo('t-2')
+    expect(root().querySelector('.pending')).toBeNull()
+    expect(root().querySelector('.elsewhere').textContent).toContain('‘여행 t-1’ 대화에서')
+    button(root().querySelector('.elsewhere'), '보기').click()
+    await settle()
+    expect(root().querySelector('.pending').textContent).toContain('질문')
+    expect(root().querySelector('.elsewhere')).toBeNull()
+  })
+
+  it('답을 기다리다 여행이 지워지면 질문을 입력칸으로 되돌린다', async () => {
+    await open()
+    await askAndGet(
+      () => problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'tripId', code: 'NOT_FOUND' }] }),
+      '사라진 여행 질문',
+    )
+    expect(root().textContent).toContain('여행 없이 답해요')
+    expect(root().querySelector('.pending')).toBeNull()
+    expect(composer().value).toBe('사라진 여행 질문')
   })
 
   it('다른 곳에서 대화를 지워 답이 없으면 오류가 아닌 안내로 보여 준다', async () => {
     routes['POST /chat/messages'] = () =>
       problem(404, 'RESOURCE_NOT_FOUND', {}, { errors: [{ field: 'conversationId', code: 'NOT_FOUND' }] })
-    await open('/chat')
+    await open()
     button(root(), '예산은 어떻게 정해요?').click()
     await settle()
-    expect(root().querySelector('.pending [role="status"]').textContent).toContain('대화가 지워져서')
+    expect(root().querySelector('.pending [role="status"]').textContent).toContain('대화가 지워졌거나 바뀌어서')
     expect(root().querySelector('.pending [role="alert"]')).toBeNull()
+  })
+})
+
+it('긴 대화의 낭독기용 글자가 앱 화면을 늘리지 않게 대화 영역 안에 가둔다', () => {
+  // jsdom은 배치를 계산하지 않아 스타일 선언만 지킨다.
+  const source = readFileSync('src/pages/chat/ChatPage.vue', 'utf8')
+  expect(source).toMatch(/\.scroller \{[^}]*position: relative;/)
+})
+
+describe('답 도착 알림', () => {
+  it.each([
+    ['보고 있는 대화면 알리지 않는다', '/chat', true, null],
+    ['다른 여행의 대화면 알린다', '/chat', false, '‘여행 t-1’ 대화에 여행 도우미 답이 도착했어요.'],
+    ['다른 화면이면 알린다', '/', true, '‘여행 t-1’ 대화에 여행 도우미 답이 도착했어요.'],
+  ])('%s', async (_name, path, here, text) => {
+    const Probe = {
+      setup() {
+        useAnswerToast()
+        return () => null
+      },
+    }
+    router = createTestRouter({ chat: Probe, home: Probe })
+    page = await mountPages(router, path)
+    const { message } = useToast()
+    message.value = null
+    useChatStore().lastAnswer = { message: chatMessage('m-1'), tripId: 't-1', here }
+    await settle()
+    expect(message.value).toBe(text)
   })
 })

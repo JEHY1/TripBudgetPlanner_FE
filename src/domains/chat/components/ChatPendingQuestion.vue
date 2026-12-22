@@ -5,8 +5,8 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 const props = defineProps({
   /** @type {import('vue').PropType<import('../stores/chatStore').PendingQuestion>} */
   question: { type: Object, required: true },
-  /** 질문을 보낼 때와 지금 고른 여행이 다르면, 이 질문의 기준을 알리는 문장 */
-  askedAbout: { type: String, default: null },
+  /** 다른 여행의 답을 기다리는 중이라 지금은 다시 보낼 수 없다 */
+  retryDisabled: { type: Boolean, default: false },
 })
 const emit = defineEmits(['retry', 'edit'])
 
@@ -29,7 +29,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 <template>
   <div class="pending">
     <p class="question"><span class="sr-only">내 질문: </span>{{ question.body.message }}</p>
-    <p v-if="askedAbout" class="about">{{ askedAbout }}</p>
     <div v-if="question.phase === 'waiting'" class="waiting">
       <span class="dots" aria-hidden="true"><i /><i /><i /></span>
       <span v-if="question.resending">같은 질문의 답을 다시 확인하고 있어요.</span>
@@ -39,7 +38,7 @@ onBeforeUnmount(() => clearTimeout(timer))
     <div v-else class="failed" :class="{ calm: question.deleted }">
       <p :role="question.deleted ? 'status' : 'alert'">{{ question.errorText }}</p>
       <div class="actions">
-        <button type="button" class="retry" :disabled="question.retryBlocked" @click="emit('retry')">다시 시도</button>
+        <button type="button" class="retry" :disabled="question.retryBlocked || retryDisabled" @click="emit('retry')">다시 시도</button>
         <button type="button" @click="emit('edit')">질문 고치기</button>
       </div>
     </div>
@@ -62,11 +61,6 @@ onBeforeUnmount(() => clearTimeout(timer))
   font-size: 15px;
   line-height: 1.6;
   white-space: pre-wrap;
-}
-.about {
-  align-self: flex-end;
-  font-size: 12px;
-  color: var(--color-text-muted);
 }
 .waiting {
   align-self: flex-start;

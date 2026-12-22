@@ -100,7 +100,7 @@ async function select(id: string) {
           삭제
         </button>
         <div v-if="confirmDeleteId === t.id" class="confirm" role="alertdialog" :aria-label="`${t.name} 삭제 확인`">
-          <p>‘{{ t.name }}’ 여행을 삭제할까요? 삭제한 여행은 목록에서 사라지고 다시 열 수 없어요.</p>
+          <p>‘{{ t.name }}’ 여행을 삭제할까요? 삭제한 여행은 목록에서 사라지고 다시 열 수 없어요. 이 여행의 챗봇 대화도 함께 삭제되고 되돌릴 수 없어요.</p>
           <div class="confirm-actions">
             <button type="button" class="cancel" :disabled="!!pendingId" @click="confirmDeleteId = null">취소</button>
             <button type="button" class="danger" :disabled="!!pendingId" @click="remove(t.id)">
