@@ -49,15 +49,61 @@ describe('멱등 키가 필요한 요청', () => {
   })
 
   it.each([
-    [503, 'TRIP_SHARING_UNAVAILABLE'],
-    [429, 'RATE_LIMITED'],
-    [409, 'TRIP_MEMBER_LIMIT'],
-  ])('확실한 거절(%i %s)은 되풀이하지 않고, 다음에는 새 키를 쓴다', async (status, code) => {
+    [503, 'TRIP_SHARING_UNAVAILABLE', 1],
+    [429, 'RATE_LIMITED', 1],
+    [409, 'TRIP_MEMBER_LIMIT', 2],
+  ])('확실한 거절(%i %s)은 되풀이하지 않는다. 서버가 저장하는 4xx 뒤에만 새 키를 쓴다', async (status, code, used) => {
     const { keys, send } = replies(failure(status, code), 'ok')
     const sender = createIdempotentSender()
     await expect(sender.run('a', send)).rejects.toMatchObject({ code })
     expect(keys).toHaveLength(1)
     await sender.run('a', send)
+    expect(new Set(keys).size).toBe(used)
+  })
+
+  it.each([
+    [429, 'RATE_LIMITED'],
+    [503, 'SERVICE_UNAVAILABLE'],
+  ])('%i의 Retry-After 전에는 눌러도 보내지 않고 남은 시간을 알린다. 지나면 같은 키로 보낸다', async (status, code) => {
+    const { keys, send } = replies(failure(status, code, 40), 'ok')
+    const sender = createIdempotentSender()
+    await expect(sender.run('a', send)).rejects.toMatchObject({ status, retryAfterSeconds: 40 })
+    await vi.advanceTimersByTimeAsync(15_000)
+    await expect(sender.run('a', send)).rejects.toMatchObject({ status, retryAfterSeconds: 25 })
+    expect(keys).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await sender.run('a', send)).toBe('ok')
+    expect(keys).toHaveLength(2)
+    expect(new Set(keys).size).toBe(1)
+  })
+
+  it('짧은 Retry-After는 그만큼 기다렸다가 같은 키로 저절로 다시 보낸다', async () => {
+    const { keys, send } = replies(failure(409, 'IDEMPOTENCY_IN_PROGRESS', 3), 'ok')
+    const result = createIdempotentSender().run('a', send)
+    await vi.advanceTimersByTimeAsync(2900)
+    expect(keys).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await result).toBe('ok')
+    expect(new Set(keys).size).toBe(1)
+  })
+
+  it('결과를 모른 채 429를 받아도 키를 바꾸지 않는다', async () => {
+    const { keys, send } = replies(failure(0, 'NETWORK_ERROR'), failure(429, 'RATE_LIMITED', 5), 'ok')
+    const sender = createIdempotentSender()
+    const first = sender.run('a', send).catch((error) => error.code)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await first).toBe('RATE_LIMITED')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await sender.run('a', send)).toBe('ok')
+    expect(new Set(keys).size).toBe(1)
+  })
+
+  it('비우면(로그아웃) 다음 사람을 기다리게 하지 않고 새 키를 쓴다', async () => {
+    const { keys, send } = replies(failure(429, 'RATE_LIMITED', 600), 'ok')
+    const sender = createIdempotentSender()
+    await expect(sender.run('a', send)).rejects.toMatchObject({ status: 429 })
+    sender.reset()
+    expect(await sender.run('a', send)).toBe('ok')
     expect(new Set(keys).size).toBe(2)
   })
 })
