@@ -4,7 +4,8 @@ import { expiryText, periodText } from '../labels'
 
 /** 누가 어떤 여행에 초대했는지. 앱 초대와 링크 초대가 함께 쓴다. */
 const props = defineProps({
-  inviterNickname: { type: String, required: true },
+  /** 초대한 사람이 탈퇴했으면 null */
+  inviterNickname: { type: String, default: null },
   /** @type {import('vue').PropType<import('../api').InvitedTrip>} */
   trip: { type: Object, required: true },
   expiresAt: { type: String, required: true },
@@ -14,7 +15,7 @@ const period = computed(() => periodText(props.trip))
 
 <template>
   <section class="card summary">
-    <p class="inviter"><b>{{ inviterNickname }}</b> 님이 초대했어요</p>
+    <p class="inviter"><template v-if="inviterNickname"><b>{{ inviterNickname }}</b> 님이 초대했어요</template><template v-else>여행에 초대받았어요</template></p>
     <h1>{{ trip.name }}</h1>
     <p class="period">{{ period }}</p>
     <p class="expiry">{{ expiryText(expiresAt) }} 참여할 수 있어요</p>

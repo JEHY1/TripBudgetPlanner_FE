@@ -247,6 +247,27 @@ describe('받은 초대', () => {
     expect(app.has('참여하기')).toBe(false)
   })
 
+  it('삭제된 여행과 탈퇴한 사람의 초대도 자연스럽게 알린다', async () => {
+    server.received = [invitationOf('501', { status: 'CANCELLED', trip: null, inviter: { nickname: null } })]
+    app = await openApp('/invitations/501')
+    expect(app.text()).toContain('여행이 삭제됐어요')
+    server.received = [invitationOf('502', { status: 'CANCELLED', inviter: { nickname: null } })]
+    await app.router.push('/invitations/502')
+    await settle()
+    expect(app.text()).toContain('초대한 사람이 탈퇴해서')
+    expect(app.text()).not.toContain('null')
+  })
+
+  it('초대한 사람의 이름이 없어도 대기 중인 초대에 참여할 수 있다', async () => {
+    server.received = [invitationOf('501', { inviter: { nickname: null } })]
+    app = await openApp('/notifications')
+    expect(app.root.querySelector('.received').textContent).toContain('받은 초대')
+    await app.router.push('/invitations/501')
+    await settle()
+    expect(app.text()).toContain('여행에 초대받았어요')
+    expect(app.has('참여하기')).toBe(true)
+  })
+
   it('누르는 사이 취소됐으면 지금 상태로 바꾼다', async () => {
     app = await openApp('/invitations/501')
     server.received = [invitationOf('501', { status: 'CANCELLED' })]
@@ -299,6 +320,13 @@ describe('알림', () => {
     await app.router.push('/push-open?notificationId=801&type=TRIP_INVITATION&tripId=31')
     await settle()
     expect(path()).toBe('/invitations/501')
+  })
+
+  it('푸시에 초대 번호가 있으면 알림을 다시 읽지 않고 바로 연다', async () => {
+    server.received = [invitationOf('501')]
+    app = await openApp('/push-open?notificationId=801&type=TRIP_INVITATION&tripId=31&invitationId=501')
+    expect(path()).toBe('/invitations/501')
+    expect(callsOf('GET /notifications/801')).toHaveLength(0)
   })
 
   it('초대 번호를 읽지 못한 푸시는 알림함을 연다', async () => {

@@ -20,7 +20,7 @@ onMounted(() => void store.load())
     <RouterLink v-for="item in items" :key="item.id" :to="{ name: 'invitation', params: { invitationId: item.id } }">
       <span class="icon"><AppIcon name="people" :size="20" /></span>
       <span class="text">
-        <small class="ellipsis">{{ item.inviter.nickname }} 님의 초대</small>
+        <small class="ellipsis">{{ item.inviter?.nickname ? `${item.inviter.nickname} 님의 초대` : '받은 초대' }}</small>
         <b class="ellipsis">{{ item.trip.name }}</b>
         <small>{{ periodText(item.trip) }}</small>
       </span>
