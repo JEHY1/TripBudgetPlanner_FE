@@ -5,6 +5,7 @@ import { createPinia } from 'pinia'
 import App from '@/app/App.vue'
 import { router } from '@/app/router'
 import { installPageCacheGuard } from '@/app/pageCacheGuard'
+import { installStaleBuildReload } from '@/app/staleBuildReload'
 import { installSessionExpiredHandler } from '@/app/sessionExpiry'
 import { installWithdrawalTabSync } from '@/app/withdrawalExit'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
@@ -27,6 +28,7 @@ app.use(pinia)
 const auth = useAuthStore(pinia)
 installSessionExpiredHandler(router)
 installWithdrawalTabSync(router)
+installStaleBuildReload(router)
 
 app.use(router).mount('#app')
 installPageCacheGuard(router)

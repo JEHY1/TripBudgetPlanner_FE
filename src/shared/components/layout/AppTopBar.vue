@@ -37,8 +37,8 @@ const emit = defineEmits<{ titleClick: []; account: []; add: []; notifications: 
   align-items: center;
   gap: 4px;
   padding: 0 8px 0 16px;
-  background: rgba(242, 244, 243, 0.94);
-  backdrop-filter: blur(12px);
+  /* 불투명하게 칠한다. 긴 스크롤 영역 위에 backdrop-filter를 두면 스크롤과 화면이 바뀔 때마다 뒤를 다시 흐려 합성해야 한다. */
+  background: var(--color-bg);
 }
 .title {
   flex: 1;
