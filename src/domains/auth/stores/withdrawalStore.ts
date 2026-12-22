@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { ApiError, apiRequest, apiRequestWithMeta, limitRequest, renewAccessToken } from '@/shared/api/client'
 import { useWebPushStore } from '@/domains/notification/stores/webPushStore'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
+import { clearPendingAddition, readPendingAddition } from '@/domains/transport/pendingAddition'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useAuthStore } from './authStore'
 import { useDraftStore } from './draftStore'
@@ -109,6 +110,7 @@ export const useWithdrawalStore = defineStore('withdrawal', () => {
     if (wasSignedIn) auth.clearSession()
     useTripStore().forgetLocalData(userId)
     useChatStore().forgetLocalData(userId)
+    if (readPendingAddition(userId)) clearPendingAddition()
     return wasSignedIn
   }
 

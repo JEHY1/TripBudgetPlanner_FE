@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, RouterView, type LocationQuery, type
 import { pageKeyOf } from '@/shared/composables/useStepRoute'
 
 const Blank: Component = { render: () => null }
-const PATHS = ['login', 'register', 'record', 'receipt', 'explore', 'done', 'account', 'history', 'notifications', 'budget', 'report', 'chat']
+const PATHS = ['login', 'register', 'record', 'receipt', 'explore', 'done', 'account', 'history', 'notifications', 'budget', 'report', 'chat', 'costs']
 
 /** 테스트용 라우터. `pages`에 준 화면만 실제로 그리고 나머지 경로는 빈 화면이다. */
 export function createTestRouter(pages: Record<string, Component> = {}, history: RouterHistory = createMemoryHistory()) {

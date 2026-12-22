@@ -20,7 +20,7 @@ Spring Boot와 MySQL로 인증, 여행·예산·지출, 영수증 OCR, 알림과
 
 ## 기능
 
-> 스크린샷은 로컬 백엔드와 새 DB, 시험 계정으로 찍었습니다. 관광지는 백엔드의 로컬 시드(가짜 데이터), 챗봇 답은 백엔드의 모의 AI입니다.
+> 스크린샷은 로컬 백엔드와 새 DB, 시험 계정으로 찍었습니다. 관광지는 백엔드의 로컬 시드(가짜 데이터), 챗봇 답은 백엔드의 모의 AI, 교통 운임은 가짜 TAGO 서버의 값입니다.
 
 ### 1. 가입과 로그인
 
@@ -103,11 +103,19 @@ Spring Boot와 MySQL로 인증, 여행·예산·지출, 영수증 OCR, 알림과
 
 <img src="docs/screenshots/15-withdrawal.png" alt="회원 탈퇴 안내" width="260">
 
+### 12. 교통비 비교
+
+홈의 바로가기 "교통 비교"로 엽니다. 가는 날과 오는 날을 하루씩 고르면 고속버스·시외버스·기차의 공식 기준 운임(국토교통부 TAGO)을 적은 순으로
+비교합니다. 조회 범위보다 먼 날짜는 오늘 요금을 "참고"로 표시합니다. 국내선은 비교하지 않고 공식 예매처 링크와 직접 입력만 제공합니다.
+고른 금액에 인원을 곱해 보여 주고, 교통비 예산의 전후 금액을 확인한 뒤에만 더합니다. 백엔드의 운임 조회가 꺼져 있어도 직접 입력은 됩니다.
+
+<img src="docs/screenshots/16-transport.png" alt="교통비 비교 화면" width="260">
+
 ## 기술
 
 | 구분 | 사용 |
 | --- | --- |
-| 프레임워크 | Vue 3.5 (`<script setup>`), TypeScript 5.7 (챗봇 도메인 일부는 JS + JSDoc) |
+| 프레임워크 | Vue 3.5 (`<script setup>`), TypeScript 5.7 (챗봇, 교통비 비교는 JS + JSDoc) |
 | 빌드 | Vite 6, vue-tsc |
 | 상태 | Pinia 2 |
 | 라우팅 | Vue Router 4 (HTML5 history) |
@@ -126,9 +134,9 @@ src/
 ├─ app/        # 진입·조립: 라우터와 인증 가드, 레이아웃, 전역 스타일, 세션 만료·탈퇴·bfcache 처리
 ├─ pages/      # 라우트 단위 화면. 그 화면에서만 쓰는 컴포넌트·composable을 함께 둔다
 │              #   auth, home, explore, history, report, budget, record, receipt,
-│              #   new-trip, done, notifications, chat, account
+│              #   new-trip, done, notifications, chat, account, costs
 ├─ domains/    # 여러 화면이 공유하는 도메인: API 함수, Pinia 스토어, 계산, 공용 컴포넌트
-│              #   auth, trip, place, budget, expense, receipt, report, notification, chat
+│              #   auth, trip, place, budget, expense, receipt, report, notification, chat, transport
 └─ shared/     # 도메인을 모르는 공용 코드
    ├─ api/          # fetch 래퍼(client.ts), Idempotency-Key와 재전송(idempotency.ts)
    ├─ components/   # 아이콘, 상단바·하단탭, 키패드·칩, 바텀시트·확인 시트, 토스트
@@ -145,7 +153,7 @@ src/
 - **API 호출**: `shared/api/client.ts`의 `apiRequest` 하나로 부릅니다. 주소는 `VITE_API_BASE_URL`(기본 `http://localhost:8080/api/v1`)입니다.
   - access token은 메모리에만 두고, refresh token은 백엔드가 주는 HttpOnly 쿠키입니다. 401이면 `POST /auth/refresh`(`X-Refresh-Request: 1`)로 한 번 갱신해 다시 보내고, 동시에 여러 요청이 401이어도 갱신은 한 번만 합니다.
   - 오류는 RFC 9457 Problem Details의 `code`로만 분기하고, 서버의 `detail` 문장은 화면에 쓰지 않습니다.
-  - 생성 요청(소비 기록, 영수증 확정 등)은 의도마다 `Idempotency-Key`를 만들고, 결과가 불확실한 오류(네트워크, 429, 502~504)만 같은 키로 1/2/4/8초 간격 재전송합니다. 수정은 `If-Match`(ETag)로 충돌을 막습니다.
+  - 생성 요청(소비 기록, 영수증 확정, 교통비 더하기 등)은 의도마다 `Idempotency-Key`를 만들고, 결과가 불확실한 오류(네트워크, 429, 502~504)만 같은 키로 1/2/4/8초 간격 재전송합니다. 수정은 `If-Match`(ETag)로 충돌을 막습니다.
 - **PWA와 서비스 워커**: `manifest.webmanifest`로 홈 화면에 추가할 수 있습니다. 서비스 워커는 웹 푸시 표시, 알림 클릭 이동(`/push-open`), 구독 변경 알림만 맡고 오프라인 캐시는 하지 않습니다.
 - **보안**: 로그아웃 뒤 뒤로 가기(bfcache)로 이전 사용자 화면이 보이지 않도록 돌아올 때 세션을 다시 확인합니다. 리다이렉트는 같은 사이트 경로만 받습니다. `VITE_` 값은 공개 JS에 들어가므로 비밀을 넣지 않습니다.
 - **접근성**: 선택 목록은 `role="radio"`/`aria-checked`, 아이콘 버튼은 `aria-label`, 시트는 열고 닫을 때 포커스를 옮기고, 오류는 해당 입력 칸으로 스크롤·포커스합니다.

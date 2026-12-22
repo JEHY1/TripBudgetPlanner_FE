@@ -9,7 +9,18 @@ const QUICK_ADDS = [
   { label: '+10만', value: 100_000 },
 ]
 
-const props = defineProps<{ title: string; subtitle?: string; initial: number; pending?: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    title: string
+    subtitle?: string
+    initial: number
+    pending?: boolean
+    saveLabel?: string
+    /** 이보다 적은 금액은 저장할 수 없다 */
+    minimum?: number
+  }>(),
+  { subtitle: undefined, saveLabel: '저장', minimum: 0 },
+)
 const emit = defineEmits<{ close: []; save: [amount: number] }>()
 
 const { amount, text, press, add, set } = useAmountInput(props.initial)
@@ -17,6 +28,8 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
 
 <template>
   <BottomSheet :title="title" :subtitle="subtitle" @close="emit('close')">
+    <!-- 금액과 함께 고를 것이 있으면 여기에 둔다 -->
+    <slot />
     <div class="entry">
       <div class="amount" :class="{ empty: amount === 0 }">{{ text }}</div>
       <div class="quick no-scrollbar">
@@ -26,8 +39,8 @@ const { amount, text, press, add, set } = useAmountInput(props.initial)
       <NumberKeypad class="keypad" @press="press" />
     </div>
     <template #footer>
-      <button type="button" class="save" :disabled="pending" @click="emit('save', amount)">
-        {{ pending ? '저장 중…' : '저장' }}
+      <button type="button" class="save" :disabled="pending || amount < minimum" @click="emit('save', amount)">
+        {{ pending ? '저장 중…' : saveLabel }}
       </button>
     </template>
   </BottomSheet>

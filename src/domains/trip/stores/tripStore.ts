@@ -16,10 +16,12 @@ import {
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
 import { isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
 import {
+  addTransportCosts as addTransportCostsRequest,
   getBudget,
   updateBudget as updateBudgetRequest,
   type BudgetSummaryDto,
   type BudgetUpdateInput,
+  type TransportAdditionItem,
 } from '@/domains/budget/api'
 import {
   addTripPlace as addTripPlaceRequest,
@@ -1033,6 +1035,27 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
+  /**
+   * 확인한 교통비를 예산에 더한다(`POST /budget/transport-additions`). `version`은 사용자가 전후 금액을 본 예산의 버전이다.
+   * 같은 키로 다시 확인하는 요청일 수 있어, 완료한 여행인지는 여기서 막지 않고 서버의 답을 따른다.
+   */
+  async function addTransportCosts(tripId: string, version: number, items: TransportAdditionItem[], idempotencyKey: string) {
+    const requestOwner = ownerId
+    if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
+    try {
+      const { summary, tripVersion, replayed } = await addTransportCostsRequest(tripId, version, items, idempotencyKey)
+      assertOwner(requestOwner)
+      useNotificationStore().scheduleUnreadRefresh()
+      const known = workspaces.value[workspaceIndex(tripId)]?.trip.version ?? 0
+      if (summary.version > known) applyBudgetSummary(tripId, summary, tripVersion)
+      // 앞서 처리된 요청의 저장된 답이면 지금 예산보다 옛 값일 수 있어 다시 읽는다.
+      if (replayed && currentId.value === tripId) await refreshBudget().catch(() => undefined)
+    } catch (error) {
+      await recoverFromWriteError(error, requestOwner)
+      throw error
+    }
+  }
+
   /** 장소 예상 비용 저장(`PUT /places/{id}/budget`). `null`은 미정 */
   async function setPlaceBudget(placeId: string, plannedCost: number | null) {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
@@ -1356,6 +1379,7 @@ export const useTripStore = defineStore('trip', () => {
     toggleVisited,
     refreshBudget,
     saveBudget,
+    addTransportCosts,
     setPlaceBudget,
     refreshExpenses,
     createExpense,
