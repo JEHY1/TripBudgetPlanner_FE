@@ -1,18 +1,13 @@
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useChatStore } from '@/domains/chat/stores/chatStore'
-import { useSharingStore } from '@/domains/sharing/stores/sharingStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
-import { isTripOwner } from '@/domains/trip/types'
+import { isTripOwner, isTripShared } from '@/domains/trip/types'
 import { useTutorialStore } from '@/domains/tutorial/stores/tutorialStore'
 import { OPEN_FAILED_MESSAGE } from '@/app/staleBuildReload'
 import { useToast } from '@/shared/composables/useToast'
 
 /** 켜진 기능인지 확인하느라 시작을 늦추는 최대 시간. 그때까지 모르면 설명하지 않는다. */
 export const FEATURE_WAIT_MS = 2000
-
-/** @param {number} ms */
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * 홈에서 튜토리얼을 띄우고 닫는다. 처음 쓰는 사용자에게는 스스로 시작하고, `/?tour=1`이면 누구에게나 보여 준다.
@@ -24,8 +19,6 @@ export function useHomeTutorial() {
   const router = useRouter()
   const trips = useTripStore()
   const tutorial = useTutorialStore()
-  const sharing = useSharingStore()
-  const chat = useChatStore()
   const toast = useToast()
 
   /** 띄울 때 읽은 컴포넌트와 단계 */
@@ -41,23 +34,23 @@ export function useHomeTutorial() {
   const wanted = computed(() => settled.value && (requested.value || tutorial.shouldAutoStart))
 
   async function loadView() {
-    const [overlay, example, { tutorialSteps }] = await Promise.all([
+    const [overlay, example, { tutorialSteps }, features] = await Promise.all([
       import('../tutorial/TutorialOverlay.vue'),
       import('../tutorial/TutorialExample.vue'),
       import('../tutorial/steps'),
-      Promise.race([Promise.all([sharing.ensure(), chat.loadStatus()]), sleep(FEATURE_WAIT_MS)]),
+      import('../tutorial/features').then(({ loadTutorialFeatures }) => loadTutorialFeatures(FEATURE_WAIT_MS)),
     ])
     const hasTrip = trips.trips.length > 0
     return {
       Overlay: overlay.default,
       Example: example.default,
       hasTrip,
-      sharing: sharing.available,
+      sharing: features.sharing,
       steps: tutorialSteps({
+        ...features,
         hasTrip,
-        canInvite: !hasTrip || isTripOwner(trips.trip),
-        chat: chat.statusState === 'ready' && chat.status?.available === true,
-        sharing: sharing.available,
+        owner: !hasTrip || isTripOwner(trips.trip),
+        shared: hasTrip && isTripShared(trips.trip),
       }),
     }
   }

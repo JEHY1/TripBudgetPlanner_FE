@@ -15,7 +15,7 @@ const emit = defineEmits<{ select: [key: string] }>()
 
 <template>
   <section class="card quick">
-    <button v-for="a in actions" :key="a.key" type="button" class="item" :data-tour="a.key === 'explore' ? 'explore' : undefined" @click="emit('select', a.key)">
+    <button v-for="a in actions" :key="a.key" type="button" class="item" :data-tour="['explore', 'costs'].includes(a.key) ? a.key : undefined" @click="emit('select', a.key)">
       <span class="icon" :class="{ primary: a.primary }"><AppIcon :name="a.icon" :size="22" /></span>
       {{ a.label }}
     </button>

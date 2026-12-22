@@ -76,15 +76,21 @@ function place() {
   hole.value = { top, left, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
 
   // 좁힌 카드의 높이로 다시 판단하면 자리가 오락가락하므로 늘 넓은 카드로 먼저 잰다.
-  card.value.classList.remove('side')
+  card.value.classList.remove('side', 'left')
   const height = card.value.offsetHeight
   // 아래에 놓고, 자리가 없으면 위에 놓는다.
   if (bottom + GAP + height <= frame.height - GAP) cardTop.value = bottom + GAP
   else if (top - GAP - height >= GAP) cardTop.value = top - GAP - height
   else {
-    // 가로 화면처럼 둘 다 모자라면 오른쪽 절반에 두어 대상의 앞부분이 보이게 한다. 폭도 좁으면 넓은 쪽 끝에 붙인다.
+    // 가로 화면처럼 둘 다 모자라면 오른쪽 절반에 두어 대상의 앞부분이 보이게 한다. 대상이 오른쪽에 있으면 왼쪽 절반에 둔다.
+    // 폭도 좁으면 넓은 쪽 끝에 붙인다.
     const wide = frame.width >= SIDE_MIN_WIDTH
-    if (wide) card.value.classList.add('side')
+    if (wide && left >= frame.width / 2) card.value.classList.add('side', 'left')
+    else if (wide) {
+      card.value.classList.add('side')
+      // 카드 밑으로 이어지는 넓은 대상은 카드에 가리지 않는 부분만 밝게 둔다.
+      hole.value = { ...hole.value, width: Math.min(right, frame.width / 2 - GAP / 2) - left }
+    }
     const lowest = Math.max(GAP, frame.height - card.value.offsetHeight - GAP)
     cardTop.value = wide ? Math.min(top, lowest) : frame.height - bottom >= top ? lowest : GAP
   }
@@ -226,6 +232,10 @@ onBeforeUnmount(() => {
 }
 .card.side {
   left: 50%;
+}
+.card.side.left {
+  left: 12px;
+  right: 50%;
 }
 header {
   display: flex;
