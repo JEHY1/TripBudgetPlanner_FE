@@ -9,6 +9,8 @@ import SavedPlaceList from './components/SavedPlaceList.vue'
 import RecentExpenseList from './components/RecentExpenseList.vue'
 import TripStageCard from './components/TripStageCard.vue'
 import TripMembersCard from './components/TripMembersCard.vue'
+import EmptyHome from './components/EmptyHome.vue'
+import { useHomeTutorial } from './composables/useHomeTutorial'
 import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { isTripOwner, isTripShared } from '@/domains/trip/types'
@@ -42,6 +44,10 @@ const toast = useToast()
 const visibleQuickActions = computed(() =>
   trip.value.status === 'COMPLETED' ? QUICK_ACTIONS.filter((action) => action.key !== 'record') : QUICK_ACTIONS,
 )
+/** 여행 목록을 읽었는데 하나도 없는지. 읽는 중이나 실패는 앱의 안내 화면이 가린다. */
+const hasNoTrip = computed(() => tripStore.initialized && tripStore.trips.length === 0)
+const { view: tutorial, finish: finishTutorial } = useHomeTutorial()
+
 const recentRows = computed(() => rows.value.slice(0, RECENT_LIMIT))
 const canMarkVisited = computed(
   () => schedule.today >= trip.value.startDate && schedule.today <= trip.value.endDate,
@@ -98,64 +104,78 @@ async function toggleVisited(placeId: string) {
 </script>
 
 <template>
-  <div class="home">
-    <TripHeroCard
-      :image="heroImageUrl"
-      :day-chip="schedule.dayChip.value"
-      :region="trip.region"
-      :dates="schedule.datesLabel.value"
-      :nights="schedule.nightsLabel.value"
+  <div class="home" data-tour-content>
+    <EmptyHome v-if="hasNoTrip" @create="router.push('/trips/new')">
+      <component :is="tutorial.Example" v-if="tutorial" :actions="QUICK_ACTIONS" :sharing="tutorial.sharing" />
+    </EmptyHome>
+    <template v-else>
+      <TripHeroCard
+        :image="heroImageUrl"
+        :day-chip="schedule.dayChip.value"
+        :region="trip.region"
+        :dates="schedule.datesLabel.value"
+        :nights="schedule.nightsLabel.value"
+      />
+
+      <BudgetSummaryCard
+        data-tour="budget"
+        :label="budget.hero.value.label"
+        :amount="budget.hero.value.amount"
+        :line="budget.hero.value.line"
+        :color="budget.hero.value.color"
+        :rate-width="toPercentWidth(budget.rate.value)"
+        :spent-text="formatWon(budget.spent.value)"
+        :budget-text="budget.hasBudget.value ? formatWon(budget.budget.value ?? 0) : '미정'"
+        @manage="router.push('/budget')"
+      />
+
+      <QuickActions :actions="visibleQuickActions" @select="onQuickAction" />
+
+      <TripMembersCard
+        v-if="membersCard"
+        data-tour="members"
+        :title="membersCard.title"
+        :sub="membersCard.sub"
+        @open="router.push({ name: 'trip-members', params: { tripId: trip.id } })"
+      />
+
+      <ChatEntryCard data-tour="chat" />
+
+      <SavedPlaceList
+        :places="places"
+        :completed="trip.status === 'COMPLETED'"
+        :can-mark-visited="canMarkVisited"
+        @more="router.push('/explore')"
+        @detail="router.push({ query: $event })"
+        @toggle-visit="toggleVisited"
+      />
+
+      <RecentExpenseList
+        :rows="recentRows"
+        :total="rows.length"
+        @all="router.push('/history')"
+        @select="router.push({ path: '/record', query: { id: $event } })"
+      />
+
+      <TripStageCard
+        :title="stage.title"
+        :sub="stage.sub"
+        :action="stage.action"
+        :tone="stage.tone"
+        @action="router.push(stage.to)"
+      />
+
+      <p class="footnote">
+        EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아닙니다.
+      </p>
+    </template>
+    <component
+      :is="tutorial.Overlay"
+      v-if="tutorial"
+      :steps="tutorial.steps"
+      :has-trip="tutorial.hasTrip"
+      @finish="finishTutorial"
     />
-
-    <BudgetSummaryCard
-      :label="budget.hero.value.label"
-      :amount="budget.hero.value.amount"
-      :line="budget.hero.value.line"
-      :color="budget.hero.value.color"
-      :rate-width="toPercentWidth(budget.rate.value)"
-      :spent-text="formatWon(budget.spent.value)"
-      :budget-text="budget.hasBudget.value ? formatWon(budget.budget.value ?? 0) : '미정'"
-      @manage="router.push('/budget')"
-    />
-
-    <QuickActions :actions="visibleQuickActions" @select="onQuickAction" />
-
-    <TripMembersCard
-      v-if="membersCard"
-      :title="membersCard.title"
-      :sub="membersCard.sub"
-      @open="router.push({ name: 'trip-members', params: { tripId: trip.id } })"
-    />
-
-    <ChatEntryCard />
-
-    <SavedPlaceList
-      :places="places"
-      :completed="trip.status === 'COMPLETED'"
-      :can-mark-visited="canMarkVisited"
-      @more="router.push('/explore')"
-      @detail="router.push({ query: $event })"
-      @toggle-visit="toggleVisited"
-    />
-
-    <RecentExpenseList
-      :rows="recentRows"
-      :total="rows.length"
-      @all="router.push('/history')"
-      @select="router.push({ path: '/record', query: { id: $event } })"
-    />
-
-    <TripStageCard
-      :title="stage.title"
-      :sub="stage.sub"
-      :action="stage.action"
-      :tone="stage.tone"
-      @action="router.push(stage.to)"
-    />
-
-    <p class="footnote">
-      EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아닙니다.
-    </p>
   </div>
 </template>
 

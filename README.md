@@ -26,6 +26,8 @@ Spring Boot와 MySQL로 인증, 여행·예산·지출, 영수증 OCR, 알림과
 
 아이디, 닉네임, 비밀번호로 가입하고 바로 시작합니다. 로그인하지 않으면 모든 화면이 로그인으로 보내고,
 로그인 뒤에는 원래 가려던 화면으로 돌아갑니다. 세션이 끝나면(만료, 다른 탭에서 로그아웃이나 탈퇴) 로그인 화면으로 보냅니다.
+새로 가입한 사람은 홈에서 1분 안팎의 튜토리얼을 봅니다(`tutorialCompleted`가 `false`일 때만). 실제 화면의 항목을 하나씩 밝게 보여 주며, 꺼진 기능은 빼고,
+보는 동안 뒤의 화면은 눌리지 않습니다. 끝까지 보거나 건너뛰면 `PUT /users/me/tutorial-completion`으로 남기고, "계정"의 "튜토리얼 다시 보기"(`/?tour=1`)로 언제든 다시 볼 수 있습니다.
 
 <img src="docs/screenshots/01-register.png" alt="회원가입 화면" width="260">
 
@@ -46,6 +48,7 @@ Spring Boot와 MySQL로 인증, 여행·예산·지출, 영수증 OCR, 알림과
 ### 3. 홈
 
 여행 기간과 며칠째인지, 남은 예산과 남은 날 하루에 쓸 수 있는 금액, 바로가기, 담은 장소와 최근 소비를 한 화면에 보여 줍니다.
+여행이 하나도 없으면 "첫 여행 만들기"와 받은 초대, 여행 도우미를 보여 줍니다. 여행이 있어야 쓰는 화면을 열면 홈으로 돌려보냅니다.
 
 <img src="docs/screenshots/03-home.png" alt="홈 화면" width="260">
 
@@ -163,7 +166,7 @@ src/
 │              #   new-trip, done, notifications, chat, account, costs
 ├─ domains/    # 여러 화면이 공유하는 도메인: API 함수, Pinia 스토어, 계산, 공용 컴포넌트
 │              #   auth, trip, place, budget, expense, receipt, report, notification, chat, transport,
-│              #   performance
+│              #   performance, sharing, tutorial
 └─ shared/     # 도메인을 모르는 공용 코드
    ├─ api/          # fetch 래퍼(client.ts), Idempotency-Key와 재전송(idempotency.ts)
    ├─ components/   # 아이콘, 상단바·하단탭, 키패드·칩·탭·인원, 바텀시트·확인 시트, 토스트

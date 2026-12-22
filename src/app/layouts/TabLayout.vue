@@ -9,6 +9,7 @@ import PerformanceDetailSheet from '@/domains/performance/components/Performance
 import PlaceDetailSheet from '@/domains/place/components/PlaceDetailSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
+import { useTutorialStore } from '@/domains/tutorial/stores/tutorialStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { formatWon } from '@/shared/utils/format'
 
@@ -23,6 +24,7 @@ const route = useRoute()
 const router = useRouter()
 const { trip, current } = storeToRefs(useTripStore())
 const { allocated } = useBudgetSummary()
+const tutorial = useTutorialStore()
 
 const notificationStore = useNotificationStore()
 const { unreadCount } = storeToRefs(notificationStore)
@@ -57,10 +59,11 @@ watch(
 </script>
 
 <template>
-  <div class="tab-layout">
-    <div ref="scrollRef" class="scroll no-scrollbar" :class="{ 'with-plan-bar': hasPlanBar }">
+  <!-- 튜토리얼이 덮고 있는 동안 뒤의 화면은 누르거나 초점을 옮길 수 없다 -->
+  <div class="tab-layout" :inert="tutorial.running || undefined">
+    <div ref="scrollRef" data-tour-scroll class="scroll no-scrollbar" :class="{ 'with-plan-bar': hasPlanBar }">
       <AppTopBar
-        :title="trip.name"
+        :title="trip.name || '나의 여행'"
         @title-click="router.push({ query: { sheet: 'trips' } })"
         :unread-count="unreadCount"
         @notifications="router.push('/notifications')"

@@ -29,7 +29,7 @@ async function retryTrips() {
   if (!auth.user) return
   try {
     await trips.initialize(auth.user.id, true)
-    if (trips.trips.length === 0) await router.replace({ name: 'new-trip' })
+    if (trips.trips.length === 0) await router.replace({ name: 'home' })
   } catch {
     return
   }

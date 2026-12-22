@@ -2,6 +2,8 @@ export interface AuthUser {
   id: string
   loginId: string
   nickname: string
+  /** 튜토리얼을 봤거나 건너뛰었는지. 이전 서버에는 없고, 없으면 본 것으로 여긴다. */
+  tutorialCompleted?: boolean
 }
 
 interface LoginResponse {

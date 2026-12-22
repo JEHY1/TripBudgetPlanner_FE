@@ -48,7 +48,7 @@ export const router = createRouter({
   routes,
 })
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   const auth = useAuthStore()
   const authenticated = await auth.initialize()
 
@@ -90,7 +90,12 @@ router.beforeEach(async (to) => {
   // 여행 도우미는 여행이 없어도 쓸 수 있다.
   if (to.name === 'chat') return true
 
-  if (trips.trips.length === 0) return { name: 'new-trip' }
+  // 여행이 없으면 홈에서 만들도록 안내한다. 홈에서 누른 것이면 왜 열리지 않는지 알린다.
+  if (trips.trips.length === 0) {
+    if (to.name === 'home') return true
+    if (from.name === 'home') useToast().show('먼저 여행을 만들어 주세요.')
+    return { name: 'home' }
+  }
 
   const requestedTripId = typeof to.params.tripId === 'string' ? to.params.tripId : null
   if (requestedTripId) {

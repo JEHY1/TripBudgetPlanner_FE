@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
+import { keepFocusInside } from '@/shared/utils/focusTrap'
 
 defineProps<{
   title: string
@@ -12,24 +13,9 @@ const sheet = ref<HTMLElement | null>(null)
 /** 시트를 연 요소. 닫으면 초점을 여기로 되돌린다. */
 let opener: HTMLElement | null = null
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
-
-/** Tab 초점이 시트 밖으로 나가지 않게 처음과 끝을 잇는다. */
-function keepFocusInside(e: KeyboardEvent) {
-  const root = sheet.value
-  if (!root) return
-  const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
-  const active = document.activeElement
-  const inside = root.contains(active)
-  const edge = e.shiftKey ? items[0] : items[items.length - 1]
-  if (inside && active !== edge && !(e.shiftKey && active === root)) return
-  e.preventDefault()
-  ;(e.shiftKey ? items[items.length - 1] : items[0])?.focus()
-}
-
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
-  else if (e.key === 'Tab') keepFocusInside(e)
+  else if (e.key === 'Tab') keepFocusInside(sheet.value, e)
 }
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
