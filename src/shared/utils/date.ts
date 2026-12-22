@@ -34,6 +34,13 @@ export function seoulISODate(instant: Date | string): string {
   return `${values.year}-${values.month}-${values.day}`
 }
 
+/** "YYYY-MM-DD"에서 `days`일 뒤 (음수면 앞) */
+export function addDays(iso: string, days: number): string {
+  const date = parseISODate(iso)
+  date.setDate(date.getDate() + days)
+  return toISODate(date)
+}
+
 /** 두 날짜 사이 일수 차 (b - a) */
 export function diffDays(a: string, b: string): number {
   const ms = parseISODate(b).getTime() - parseISODate(a).getTime()

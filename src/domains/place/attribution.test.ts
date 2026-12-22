@@ -20,6 +20,7 @@ function render(component: Component, props: Record<string, unknown> = {}) {
 const savedPlace: SavedPlaceView = {
   id: 'tp-1',
   attractionId: 'a-1',
+  performanceId: null,
   name: '저장 당시 이름',
   address: '저장 당시 주소',
   imageUrl: 'https://tong.visitkorea.or.kr/a.jpg',

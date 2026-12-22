@@ -12,7 +12,7 @@ const emit = defineEmits<{ select: [row: AllocRow] }>()
     <p v-if="rows.length === 0 && emptyText" class="empty">{{ emptyText }}</p>
     <button
       v-for="a in rows"
-      :key="a.name"
+      :key="`${a.target.kind}:${a.target.id}`"
       type="button"
       class="row"
       :disabled="readonly"

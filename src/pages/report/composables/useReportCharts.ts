@@ -2,6 +2,7 @@ import { computed, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
+import { placeSheetQuery } from '@/domains/place/placeSheet'
 import { COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import type { CommonCostKey } from '@/domains/expense/types'
 import type { ReportSummaryDto } from '@/domains/report/api'
@@ -143,11 +144,14 @@ export function useReportCharts(summary: Ref<ReportSummaryDto | null>) {
       .filter((p) => p.visit === 'visited')
       .map((p) => ({
         id: p.id,
-        attractionId: p.attractionId,
+        sheet: placeSheetQuery(p),
         name: p.name,
         date: formatMonthDay(p.visitedOn as string),
       })),
   )
 
-  return { categoryRows, topCategory, donutBackground, placeRows, dayCols, visited }
+  /** 담은 공연의 이름이 나오면 출처를 함께 표시한다 */
+  const hasPerformance = computed(() => places.value.some((p) => p.performanceId))
+
+  return { hasPerformance, categoryRows, topCategory, donutBackground, placeRows, dayCols, visited }
 }

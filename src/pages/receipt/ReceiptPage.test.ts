@@ -296,10 +296,11 @@ describe('영수증의 소비 유형 기본값', () => {
   }
 
   beforeEach(async () => {
-    const place = { address: null, imageUrl: null, plannedCost: null, visitedOn: null }
+    const place = { performanceId: null, address: null, imageUrl: null, plannedCost: null, visitedOn: null }
     useTripStore().current.places = [
       { ...place, id: 'p-1', attractionId: 'a-stay', name: '호텔', sortOrder: 0 },
       { ...place, id: 'p-2', attractionId: 'a-sight', name: '유적지', sortOrder: 1 },
+      { ...place, id: 'p-3', attractionId: null, performanceId: 'a-stay', name: '햄릿', sortOrder: 2 },
     ]
     page = await mountPages(router, '/receipt?id=r-1')
   })
@@ -308,6 +309,14 @@ describe('영수증의 소비 유형 기본값', () => {
     expect(category()).toBe('식사')
     await choose('호텔')
     expect(category()).toBe('숙박')
+    await choose('유적지')
+    expect(category()).toBe('식사')
+  })
+
+  it('공연은 입장료로 맞추고 출처를 표시한다. 번호가 같은 관광지의 종류를 쓰지 않는다', async () => {
+    await choose('햄릿')
+    expect(category()).toBe('입장·체험')
+    expect(page.root.textContent).toContain('공연정보 출처: 한국문화정보원(한눈에보는문화정보)')
     await choose('유적지')
     expect(category()).toBe('식사')
   })

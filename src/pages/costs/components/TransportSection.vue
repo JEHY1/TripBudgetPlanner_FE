@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import AmountEditSheet from '@/domains/budget/components/AmountEditSheet.vue'
@@ -7,17 +7,16 @@ import AdditionSheet from '@/domains/transport/components/AdditionSheet.vue'
 import ChoiceChips from '@/domains/transport/components/ChoiceChips.vue'
 import FareLeg from '@/domains/transport/components/FareLeg.vue'
 import NodeSearchSheet from '@/domains/transport/components/NodeSearchSheet.vue'
-import { getPriceSources } from '@/domains/transport/api'
 import { useFareLookup } from '@/domains/transport/composables/useFareLookup'
 import { MAX_PEOPLE, useTransportPlan } from '@/domains/transport/composables/useTransportPlan'
 import { additionErrorText } from '@/domains/transport/errors'
 import { budgetFit, toAdditionItems, totalOf } from '@/domains/transport/fares'
 import { FARE_SOURCE_TEXT, LEG_NAMES, MODE_NAMES, TRANSPORT_MODES, budgetFitText } from '@/domains/transport/labels'
 import { useTransportAdditionStore } from '@/domains/transport/stores/transportAdditionStore'
-import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { isTripCompleted } from '@/domains/trip/types'
 import { ApiError } from '@/shared/api/client'
+import PeopleStepper from '@/shared/components/form/PeopleStepper.vue'
 import { useToast } from '@/shared/composables/useToast'
 import { formatMonthDayWithWeekday } from '@/shared/utils/date'
 import { formatWon } from '@/shared/utils/format'
@@ -30,7 +29,21 @@ import { formatWon } from '@/shared/utils/format'
 
 const props = defineProps({
   trip: { type: /** @type {import('vue').PropType<import('@/domains/trip/types').Trip>} */ (Object), required: true },
+  sources: {
+    type: /** @type {import('vue').PropType<import('@/domains/transport/api').PriceSource[]>} */ (Array),
+    required: true,
+  },
+  sourceState: {
+    type: /** @type {import('vue').PropType<'loading' | 'ready' | 'off' | 'error'>} */ (String),
+    required: true,
+  },
+  /** 로그인이 만료되기 전에 보관한 조건과 고른 금액 */
+  restored: {
+    type: /** @type {import('vue').PropType<ReturnType<ReturnType<typeof useTransportPlan>['snapshot']> | null>} */ (Object),
+    default: null,
+  },
 })
+const emit = defineEmits(['reload-sources'])
 
 const TRIP_KINDS = [
   { value: 'round', label: '왕복' },
@@ -47,25 +60,8 @@ const completed = computed(() => isTripCompleted(props.trip))
 
 /* ---------- 조회할 수 있는 수단 ---------- */
 
-const sources = ref(/** @type {import('@/domains/transport/api').PriceSource[]} */ ([]))
-const sourceState = ref(/** @type {'loading' | 'ready' | 'off' | 'error'} */ ('loading'))
-const closing = new AbortController()
-onBeforeUnmount(() => closing.abort())
-
-async function loadSources() {
-  sourceState.value = 'loading'
-  try {
-    sources.value = await getPriceSources(closing.signal)
-    sourceState.value = sources.value.some((source) => source.status === 'AVAILABLE') ? 'ready' : 'off'
-  } catch (error) {
-    // 이 기능이 없는 서버는 404로 답한다. 꺼진 것과 같게 본다.
-    sourceState.value = error instanceof ApiError && error.status === 404 ? 'off' : 'error'
-  }
-}
-onMounted(loadSources)
-
 const modes = computed(() =>
-  sources.value.filter((source) => source.status === 'AVAILABLE' && source.mode !== 'FLIGHT').map((source) => source.mode),
+  props.sources.filter((source) => source.status === 'AVAILABLE' && source.mode !== 'FLIGHT').map((source) => source.mode),
 )
 
 /* ---------- 조건과 조회 ---------- */
@@ -75,10 +71,9 @@ const { roundTrip, dates, people, routes, picks, legs, dateError, requests, chos
 const lookup = useFareLookup()
 const section = ref(/** @type {HTMLElement | null} */ (null))
 
-const draft = useSessionDraft(() => (plan.isDirty() ? { tripId: props.trip.id, plan: plan.snapshot() } : null))
-draft.restore((saved) => {
-  if (saved.tripId === props.trip.id) plan.restore(saved.plan)
-})
+// 로그인이 만료돼 보관했던 내용을 되돌린다. 보관은 두 탭을 함께 보는 화면(`CostsPage`)이 한다.
+if (props.restored) plan.restore(props.restored)
+defineExpose({ snapshot: () => (plan.isDirty() ? plan.snapshot() : null) })
 
 watch(requests, (current) => lookup.keepOnly(current))
 /** 아직 조회하지 않은 조건 */
@@ -100,11 +95,6 @@ async function lookUp() {
   if (!(title instanceof HTMLElement)) return
   title.focus({ preventScroll: true })
   title.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-}
-
-/** @param {number} delta */
-function changePeople(delta) {
-  people.value = Math.min(MAX_PEOPLE, Math.max(1, people.value + delta))
 }
 
 /* ---------- 출발지와 도착지 ---------- */
@@ -318,19 +308,14 @@ const pendingTripName = computed(() => {
       <p v-if="dateError" class="problem" role="alert">{{ dateError }}</p>
       <p v-else-if="trip.endDate < plan.today" class="hint">여행 기간이 지나 오늘부터 비교해요. 여행 날짜는 바뀌지 않아요.</p>
       <p v-else-if="legs.some(plan.outsideTrip)" class="hint">여행 기간 밖의 날짜가 있어요. 여행 날짜는 바뀌지 않아요.</p>
-      <div class="people" role="group" aria-label="인원">
-        <span>인원</span>
-        <button type="button" aria-label="인원 줄이기" :disabled="people <= 1" @click="changePeople(-1)">−</button>
-        <output aria-live="polite">{{ people }}명</output>
-        <button type="button" aria-label="인원 늘리기" :disabled="people >= MAX_PEOPLE" @click="changePeople(1)">+</button>
-      </div>
+      <PeopleStepper v-model="people" :max="MAX_PEOPLE" />
       <p class="hint">모두 어른 운임으로 계산해요. 할인과 남은 좌석은 반영되지 않아요.</p>
     </section>
 
     <p v-if="sourceState === 'loading'" class="notice" role="status">조회할 수 있는 교통수단을 확인하고 있어요…</p>
     <div v-else-if="sourceState === 'error'" class="notice" role="alert">
       <span>운임을 조회할 수 있는지 확인하지 못했어요. 금액은 직접 넣을 수 있어요.</span>
-      <button type="button" @click="loadSources">다시 시도</button>
+      <button type="button" @click="emit('reload-sources')">다시 시도</button>
     </div>
     <p v-else-if="sourceState === 'off'" class="notice">
       지금은 운임을 조회할 수 없어요. 예매처에서 확인한 금액을 직접 넣어 주세요.
@@ -535,30 +520,6 @@ h2 {
   background: var(--color-surface);
   font-size: 15px;
   color: var(--color-text);
-}
-.people {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.people span {
-  margin-right: auto;
-}
-.people output {
-  min-width: 48px;
-  text-align: center;
-}
-.people button {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--color-bg);
-  font-size: 20px;
-}
-.people button:disabled {
-  opacity: 0.4;
 }
 .hint {
   font-size: 12px;
