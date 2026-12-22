@@ -14,6 +14,7 @@ import {
   type AuthUser,
 } from '@/shared/api/client'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
+import { clearPendingAddition } from '@/domains/transport/pendingAddition'
 import { useDraftStore } from './draftStore'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -104,6 +105,7 @@ export const useAuthStore = defineStore('auth', () => {
     })
     useDraftStore().clear()
     useChatStore().forgetQuestion()
+    clearPendingAddition()
     clearSession()
   }
 
@@ -155,6 +157,7 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       useDraftStore().clear()
       useChatStore().forgetQuestion()
+      clearPendingAddition()
       clearSession()
       signingOut.value = false
     }

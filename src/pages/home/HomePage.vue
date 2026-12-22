@@ -23,6 +23,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { key: 'record', label: '소비 기록', icon: 'plus', primary: true },
   { key: 'explore', label: '장소 담기', icon: 'compass' },
   { key: 'budget', label: '예산 관리', icon: 'wallet' },
+  { key: 'costs', label: '교통 비교', icon: 'bus' },
   { key: 'report', label: '중간 점검', icon: 'flag' },
 ]
 
@@ -55,7 +56,13 @@ const stage = computed(() => {
 })
 
 function onQuickAction(key: string) {
-  const routes: Record<string, string> = { record: '/record', explore: '/explore', budget: '/budget', report: '/report' }
+  const routes: Record<string, string> = {
+    record: '/record',
+    explore: '/explore',
+    budget: '/budget',
+    costs: '/costs',
+    report: '/report',
+  }
   router.push(routes[key])
 }
 

@@ -26,7 +26,9 @@ const emit = defineEmits<{ select: [key: string] }>()
 .quick {
   padding: 8px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 항목 수만큼 같은 너비로 나눈다 */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 .item {
   min-height: 84px;

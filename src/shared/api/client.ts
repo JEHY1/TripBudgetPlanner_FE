@@ -106,6 +106,8 @@ export interface ApiResponse<T> {
   location: string | null
   /** 응답 `Retry-After` 초 (없으면 null) */
   retryAfterSeconds: number | null
+  /** 같은 멱등 키의 저장된 답이면 true. 그 뒤 바뀐 내용은 들어 있지 않다. */
+  replayed: boolean
 }
 
 export function setAccessToken(token: string | null) {
@@ -261,6 +263,7 @@ async function sendRequest<T>(
     version,
     location,
     retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+    replayed: response.headers.get('Idempotency-Replayed') === 'true',
   }
   if (response.status === 204) return { data: undefined as T, ...meta }
   if (options.responseType === 'blob') return { data: (await response.blob()) as T, ...meta }
