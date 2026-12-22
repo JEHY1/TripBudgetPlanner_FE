@@ -66,7 +66,7 @@ describe('오류 안내', () => {
   it.each([
     'TRIP_PERMISSION_DENIED', 'OWNER_CANNOT_LEAVE', 'RESOURCE_NOT_FOUND', 'USER_NOT_FOUND', 'CANNOT_INVITE_SELF', 'ALREADY_MEMBER',
     'INVITATION_ALREADY_PENDING', 'TRIP_MEMBER_LIMIT', 'INVITATION_NOT_PENDING', 'INVITATION_EXPIRED', 'INVITATION_CANCELLED',
-    'TRIP_SHARING_UNAVAILABLE',
+    'TRIP_SHARING_UNAVAILABLE', 'INVITATION_NOT_FOUND', 'INVITATION_ALREADY_USED',
   ])('%s는 이유를 우리말로 알린다', (code) => {
     const text = sharingErrorText(failure(400, code), '모르는 오류')
     expect(text).not.toBe('모르는 오류')

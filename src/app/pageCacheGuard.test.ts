@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installPageCacheGuard, SESSION_CHECK_CLASS } from './pageCacheGuard'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useDraftStore } from '@/domains/auth/stores/draftStore'
+import { keepInviteToken, readInviteToken } from '@/domains/sharing/inviteToken'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { setAccessToken } from '@/shared/api/client'
 import { createTestRouter, json, settle, usePinia } from '@/test/mountPage'
@@ -105,6 +106,28 @@ describe('뒤로 가기로 되살아난 화면(bfcache)', () => {
     expect(hidden()).toBe(true)
     expect(useTripStore().workspaces).toHaveLength(0)
     expect(location.reload).toHaveBeenCalledOnce()
+  })
+
+  it('로그인하지 않고 연 초대 화면은 가리지 않고, 로그인 화면으로 보내거나 토큰을 지우지 않는다', async () => {
+    useAuthStore().user = null
+    serverUser = null
+    keepInviteToken('test-token')
+    await router.push('/invite')
+    leaveAndReturn(true)
+    await settle()
+    expect(hidden()).toBe(false)
+    expect(location.replace).not.toHaveBeenCalled()
+    expect(readInviteToken()).toBe('test-token')
+  })
+
+  it('로그인한 채 연 초대 화면에서 세션이 끝났으면 토큰도 지운다', async () => {
+    serverUser = null
+    keepInviteToken('test-token')
+    await router.push('/invite')
+    leaveAndReturn(true)
+    await settle()
+    expect(location.replace).toHaveBeenCalledWith('/login')
+    expect(readInviteToken()).toBe('')
   })
 
   it('bfcache가 아니거나 로그인 화면이면 확인하지 않는다', async () => {

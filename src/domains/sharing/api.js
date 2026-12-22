@@ -121,3 +121,22 @@ export function acceptInvitation(invitationId, key, signal) {
 export function declineInvitation(invitationId) {
   return apiRequest(`${receivedPath(invitationId)}/decline`, { method: 'POST' })
 }
+
+/** 초대 링크를 만든다. `token`은 이 응답에만 있다. @param {string} tripId @param {string} key @param {AbortSignal} signal @returns {Promise<SentInvitation & { token: string }>} */
+export function createInviteLink(tripId, key, signal) {
+  return apiRequest(`/trips/${encodeURIComponent(tripId)}/invitation-links`, { method: 'POST', headers: { 'Idempotency-Key': key }, signal })
+}
+
+/**
+ * 링크의 초대 내용. 로그인하지 않아도 되고, 대기 중이 아니면 `trip`과 `inviter`가 null이다.
+ * @param {string} token
+ * @returns {Promise<{ status: InvitationStatus, expiresAt: string, trip: InvitedTrip | null, inviter: { nickname: string } | null }>}
+ */
+export function previewInviteLink(token) {
+  return apiRequest('/invitation-links/preview', { method: 'POST', body: { token }, authenticated: false })
+}
+
+/** @param {string} token @param {string} key @param {AbortSignal} signal @returns {Promise<JoinResult>} */
+export function acceptInviteLink(token, key, signal) {
+  return apiRequest('/invitation-links/accept', { method: 'POST', body: { token }, headers: { 'Idempotency-Key': key }, signal })
+}

@@ -11,6 +11,32 @@ export function expiryText(expiresAt) {
   return Number.isNaN(Date.parse(expiresAt)) ? '' : `${formatMonthDayWithWeekday(seoulISODate(expiresAt))}까지`
 }
 
+/**
+ * 초대 링크를 쓸 수 없는 이유. 대기 중이면 null.
+ * @param {import('./stores/inviteLinkStore').LinkStatus} status
+ * @param {boolean} signedIn 내가 이미 참여한 링크일 수도 있으면 여행 목록을 알려 준다
+ */
+export function closedLinkText(status, signedIn) {
+  const again = '초대한 사람에게 새 링크를 보내 달라고 해 주세요.'
+  switch (status) {
+    case 'PENDING':
+      return null
+    case 'NO_TOKEN':
+      return { title: '초대 링크를 다시 열어 주세요', text: '받은 메시지의 초대 링크를 처음부터 다시 눌러 주세요.' }
+    case 'ACCEPTED':
+      return {
+        title: '이미 사용한 초대 링크예요',
+        text: `링크 하나로 한 명만 참여할 수 있어요. ${signedIn ? '내가 참여했다면 내 여행에서 볼 수 있어요. 아니라면 ' : ''}${again}`,
+      }
+    case 'EXPIRED':
+      return { title: '초대 기간이 지났어요', text: `초대 링크는 7일 동안만 쓸 수 있어요. ${again}` }
+    case 'NOT_FOUND':
+      return { title: '초대를 찾을 수 없어요', text: `링크가 잘렸거나 없어진 초대예요. ${again}` }
+    default:
+      return { title: '취소된 초대예요', text: `초대가 취소됐거나 여행이 삭제됐어요. 함께하려면 ${again}` }
+  }
+}
+
 /** 받은 초대가 끝난 이유. 대기 중이면 null. @param {import('./api').InvitationStatus} status */
 export function closedInvitationText(status) {
   switch (status) {

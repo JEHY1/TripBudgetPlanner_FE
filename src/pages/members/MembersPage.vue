@@ -6,6 +6,7 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
 import InviteByIdSheet from './components/InviteByIdSheet.vue'
+import InviteLinkSheet from './components/InviteLinkSheet.vue'
 import MemberList from './components/MemberList.vue'
 import SentInvitationList from './components/SentInvitationList.vue'
 import { sharingErrorText } from '@/domains/sharing/errors'
@@ -34,7 +35,7 @@ onMounted(() => void memberStore.load(tripId))
 
 const sharing = useSharingStore()
 const sentStore = useSentInvitationStore()
-const inviting = ref(/** @type {'id' | null} */ (null))
+const inviting = ref(/** @type {'id' | 'link' | null} */ (null))
 /** 함께하기를 꺼도 보낸 초대는 보고 취소할 수 있다. */
 const managesInvitations = computed(() => owner.value && sharing.supported)
 /** 멤버와 답을 기다리는 초대를 더한 인원이 찼다. */
@@ -164,6 +165,8 @@ function goBack() {
         <p class="invite-note">초대는 {{ sharing.invitationValidDays }}일 동안 쓸 수 있어요. 참여한 사람은 이 여행의 <b>영수증 사진</b>도 모두 볼 수 있어요.</p>
         <p v-if="full" class="invite-note" role="status">{{ maxMembers }}명이 모두 찼어요. 답을 기다리는 초대도 인원에 포함돼요.</p>
         <button type="button" :disabled="full" @click="inviting = 'id'">아이디로 초대</button>
+        <button type="button" class="sub" :disabled="full" @click="inviting = 'link'">초대 링크 만들기</button>
+        <p class="invite-note">아직 가입하지 않은 사람은 링크로 초대해 주세요.</p>
       </section>
       <SentInvitationList
         v-if="managesInvitations && (sharing.available || sentStore.items.length > 0)"
@@ -189,6 +192,13 @@ function goBack() {
     </main>
 
     <InviteByIdSheet v-if="inviting === 'id' && owner" :trip-id="tripId" @close="inviting = null" @sent="onSent" />
+    <InviteLinkSheet
+      v-if="inviting === 'link' && owner && trip"
+      :trip-id="tripId"
+      :trip-name="trip.name"
+      :valid-days="sharing.invitationValidDays"
+      @close="inviting = null"
+    />
     <ConfirmSheet
       v-if="sheet"
       :title="sheet.title"
@@ -259,6 +269,11 @@ function goBack() {
   color: #fff;
   font-size: 15px;
   font-weight: 700;
+}
+.invite .sub {
+  margin-top: 0;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-strong);
 }
 .invite button:disabled {
   opacity: 0.5;

@@ -12,6 +12,8 @@ const MESSAGES = {
   INVITATION_ALREADY_PENDING: '이미 초대를 보냈어요. 상대가 답하기를 기다려 주세요.',
   TRIP_MEMBER_LIMIT: '한 여행은 8명까지 함께할 수 있어 자리가 없어요. 답을 기다리는 초대도 인원에 포함돼요.',
   INVITATION_NOT_PENDING: '이미 답한 초대예요.',
+  INVITATION_NOT_FOUND: '초대를 찾을 수 없어요. 초대한 사람에게 새 링크를 보내 달라고 해 주세요.',
+  INVITATION_ALREADY_USED: '이미 사용한 초대 링크예요. 초대한 사람에게 새 링크를 보내 달라고 해 주세요.',
   INVITATION_EXPIRED: '초대 기간이 지났어요. 초대한 사람에게 다시 초대해 달라고 해 주세요.',
   INVITATION_CANCELLED: '취소된 초대예요. 함께하려면 초대한 사람에게 다시 초대해 달라고 해 주세요.',
   TRIP_SHARING_UNAVAILABLE: '지금은 함께하기를 사용할 수 없어요. 잠시 뒤 다시 시도해 주세요.',

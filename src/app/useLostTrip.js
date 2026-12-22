@@ -5,7 +5,7 @@ import { leaveWithoutAsking } from '@/shared/composables/useLeaveConfirm'
 import { useToast } from '@/shared/composables/useToast'
 
 /** 여행이 없어도 쓸 수 있어 옮기지 않는 화면 */
-const STAY_ROUTES = ['login', 'register', 'new-trip', 'account', 'notifications', 'chat', 'invitation']
+const STAY_ROUTES = ['login', 'register', 'new-trip', 'account', 'notifications', 'chat', 'invitation', 'invite']
 
 /**
  * 보던 여행이 지워졌거나 내보내져 더는 볼 수 없을 때, 알리고 다음 여행의 홈으로 옮긴다.

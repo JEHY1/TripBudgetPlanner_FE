@@ -15,6 +15,7 @@ import {
 } from '@/shared/api/client'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
 import { clearPendingAddition } from '@/domains/transport/pendingAddition'
+import { clearInviteToken } from '@/domains/sharing/inviteToken'
 import { resetSharing } from '@/domains/sharing/stores/resetSharing'
 import { useDraftStore } from './draftStore'
 
@@ -27,6 +28,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => user.value !== null)
   let initialization: Promise<boolean> | null = null
 
+  /** 로그인하지 않은 사람이 앱을 열 때도 부르므로 초대 토큰은 지우지 않는다(끝난 세션을 다루는 곳에서 지운다). */
   function clearSession() {
     setAccessToken(null)
     user.value = null
@@ -109,6 +111,7 @@ export const useAuthStore = defineStore('auth', () => {
     useDraftStore().clear()
     useChatStore().forgetQuestion()
     clearPendingAddition()
+    clearInviteToken()
     clearSession()
   }
 
@@ -125,6 +128,8 @@ export const useAuthStore = defineStore('auth', () => {
         return 'same'
       }
       clearSession()
+      // 로그인했던 사람의 세션이 끝난 것이다. 처음부터 로그인하지 않은 사람의 초대는 그대로 둔다.
+      if (expectedId) clearInviteToken()
       return restoredUser ? 'changed' : 'signed-out'
     } catch {
       clearSession()
@@ -161,6 +166,7 @@ export const useAuthStore = defineStore('auth', () => {
       useDraftStore().clear()
       useChatStore().forgetQuestion()
       clearPendingAddition()
+      clearInviteToken()
       clearSession()
       signingOut.value = false
     }
