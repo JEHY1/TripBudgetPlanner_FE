@@ -8,8 +8,10 @@ import QuickActions, { type QuickAction } from './components/QuickActions.vue'
 import SavedPlaceList from './components/SavedPlaceList.vue'
 import RecentExpenseList from './components/RecentExpenseList.vue'
 import TripStageCard from './components/TripStageCard.vue'
+import TripMembersCard from './components/TripMembersCard.vue'
 import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { isTripOwner, isTripShared } from '@/domains/trip/types'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
@@ -51,7 +53,20 @@ const stage = computed(() => {
     case 'completed':
       return { title: '결산을 마쳤어요', sub: '리포트에서 이번 여행을 돌아보세요.', action: '리포트', to: '/report', tone: 'neutral' as const }
     default:
+      if (!isTripOwner(trip.value)) {
+        return { title: '여행을 마쳤나요?', sub: '결산은 여행을 만든 사람이 할 수 있어요.', action: '리포트', to: '/report', tone: 'neutral' as const }
+      }
       return { title: '여행을 마쳤나요?', sub: '기록을 모아 결산 리포트를 만들어요.', action: '결산하기', to: '/report?complete=1', tone: 'brand' as const }
+  }
+})
+
+/** 함께 쓰는 여행이면 멤버 화면으로 가는 카드. 혼자 쓰는 여행에는 없다. */
+const membersCard = computed(() => {
+  if (!isTripShared(trip.value)) return null
+  const owner = isTripOwner(trip.value)
+  return {
+    title: `함께하는 사람 ${trip.value.memberCount}명`,
+    sub: owner ? '내가 만든 여행이에요' : trip.value.owner ? `${trip.value.owner.nickname} 님이 만든 여행이에요` : '초대받아 함께하는 여행이에요',
   }
 })
 
@@ -97,6 +112,13 @@ async function toggleVisited(placeId: string) {
     />
 
     <QuickActions :actions="visibleQuickActions" @select="onQuickAction" />
+
+    <TripMembersCard
+      v-if="membersCard"
+      :title="membersCard.title"
+      :sub="membersCard.sub"
+      @open="router.push({ name: 'trip-members', params: { tripId: trip.id } })"
+    />
 
     <ChatEntryCard />
 

@@ -7,7 +7,7 @@ export function budgetErrorMessage(error: unknown): string {
     case 'VERSION_CONFLICT':
       return '다른 곳에서 여행이 바뀌었어요. 최신 내용을 불러왔으니 확인 후 다시 저장해 주세요.'
     case 'TRIP_COMPLETED':
-      return '완료한 여행의 예산은 바꿀 수 없어요. 다시 시작한 뒤 수정해 주세요.'
+      return '완료한 여행의 예산은 바꿀 수 없어요. 여행을 다시 시작해야 바꿀 수 있어요.'
     case 'INVALID_BUDGET':
     case 'VALIDATION_ERROR':
       return '금액을 다시 확인해 주세요.'

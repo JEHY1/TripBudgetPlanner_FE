@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
@@ -9,6 +9,8 @@ import AllocationList from './components/AllocationList.vue'
 import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
 import AmountEditSheet from '@/domains/budget/components/AmountEditSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { isTripOwner, OWNER_ONLY_MESSAGE } from '@/domains/trip/types'
+import { ApiError } from '@/shared/api/client'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useBudgetAllocations, type AllocRow } from '@/domains/budget/composables/useBudgetAllocations'
 import { budgetErrorMessage, shouldCloseEditor } from '@/domains/budget/errors'
@@ -49,6 +51,10 @@ onMounted(loadBudget)
 /* 편집 시트 상태: 전체 예산 또는 항목 하나 */
 type Editing = { kind: 'total' } | { kind: 'row'; row: AllocRow }
 const editing = ref<Editing | null>(null)
+/** 시트를 연 때의 예산. 그 사이 다른 사람이 바꿨으면 덮어쓰지 않고 412로 알 수 있게 한다. */
+let opened: { version: number; budget: number | null; commonCosts: Record<CommonCostKey, number | null> } | null = null
+// 여행이 바뀌면 다른 여행에 저장하지 않게 닫는다.
+watch(() => trip.value.id, () => (editing.value = null), { flush: 'sync' })
 
 function openEdit(target: Editing) {
   if (completed.value) {
@@ -59,6 +65,7 @@ function openEdit(target: Editing) {
     toast.show('예산 정보를 불러온 뒤에 바꿀 수 있어요.')
     return
   }
+  opened = { version: trip.value.version, budget: summary.value.budget, commonCosts: commonPlans() }
   editing.value = target
 }
 
@@ -96,20 +103,20 @@ function commonPlans(): Record<CommonCostKey, number | null> {
 /** 0원은 "미정"(null)으로 저장한다(이미 0원으로 저장한 장소는 빼고). 계약상 null은 0과 다른 '정하지 않음'이다. */
 async function save(amount: number) {
   const e = editing.value
-  const base = summary.value
+  const base = opened
   if (!e || !base || saving.value) return
   const value = amount > 0 ? amount : null
   saving.value = true
   try {
     if (e.kind === 'total') {
-      await tripStore.saveBudget({ budget: value, commonCosts: commonPlans() })
+      await tripStore.saveBudget({ budget: value, commonCosts: base.commonCosts }, base.version)
     } else if (e.row.target.kind === 'place') {
-      await tripStore.setPlaceBudget(e.row.target.id, amount === 0 && keepsZero(e.row) ? 0 : value)
+      await tripStore.setPlaceBudget(e.row.target.id, amount === 0 && keepsZero(e.row) ? 0 : value, base.version)
     } else {
-      await tripStore.saveBudget({
-        budget: base.budget,
-        commonCosts: { ...commonPlans(), [e.row.target.id]: value },
-      })
+      await tripStore.saveBudget(
+        { budget: base.budget, commonCosts: { ...base.commonCosts, [e.row.target.id]: value } },
+        base.version,
+      )
     }
     editing.value = null
     toast.show('저장했어요.')
@@ -132,8 +139,11 @@ async function reopenTrip() {
   reopenError.value = null
   try {
     await tripStore.setTripCompleted(false)
-  } catch {
-    reopenError.value = '여행을 다시 시작하지 못했어요. 최신 상태를 확인해 주세요.'
+  } catch (error) {
+    reopenError.value =
+      error instanceof ApiError && error.code === 'TRIP_PERMISSION_DENIED'
+        ? OWNER_ONLY_MESSAGE
+        : '여행을 다시 시작하지 못했어요. 최신 상태를 확인해 주세요.'
   } finally {
     reopening.value = false
   }
@@ -145,9 +155,10 @@ async function reopenTrip() {
     <SubPageHeader title="예산 관리" @back="goBack" />
 
     <div class="content no-scrollbar">
-      <div v-if="completed" class="notice">
-        완료한 여행의 예산은 볼 수만 있어요.
-        <button type="button" :disabled="reopening" @click="reopenTrip">다시 시작</button>
+      <div v-if="completed" class="notice" :class="{ 'read-only': !isTripOwner(trip) }">
+        <template v-if="isTripOwner(trip)">완료한 여행의 예산은 볼 수만 있어요.</template>
+        <template v-else>완료한 여행의 예산은 볼 수만 있어요. 만든 사람이 여행을 다시 시작하면 바꿀 수 있어요.</template>
+        <button v-if="isTripOwner(trip)" type="button" :disabled="reopening" @click="reopenTrip">다시 시작</button>
       </div>
       <p v-if="reopenError" class="error" role="alert">{{ reopenError }}</p>
       <div v-if="!summary && current.budgetError && !budgetLoading" class="notice" role="alert">

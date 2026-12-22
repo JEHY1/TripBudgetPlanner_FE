@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { usePinnedTrip } from '@/domains/trip/composables/usePinnedTrip'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
@@ -52,6 +53,9 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
 
   const editingExpense = options.expenseId ? current.value.expenses.find((e) => e.id === options.expenseId) : undefined
   const isEdit = !!editingExpense
+  const { changed: tripChanged } = usePinnedTrip()
+  /** 고치기 시작한 소비의 버전. 그 사이 다시 읽어 버전이 바뀌었으면 덮어쓰기 전에 한 번 알린다. */
+  let baseVersion = editingExpense?.version
 
   const amountInput = useAmountInput(editingExpense?.amount ?? 0)
 
@@ -148,6 +152,17 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     return error.value === null
   }
 
+  /** 작성하던 여행이 사라져 다른 여행으로 바뀌었으면 저장하지 않는다. */
+  function assertSameTrip() {
+    if (tripChanged.value) throw new ApiError(404, 'RESOURCE_NOT_FOUND')
+  }
+
+  /** 고치는 사이 다른 사람이 바꾼 것을 뒤에서 읽어 왔으면 412와 같게 알린다. */
+  function assertNotChangedSince(expenseId: string) {
+    const latest = current.value.expenses.find((item) => item.id === expenseId)
+    if (latest && latest.version !== baseVersion) throw new ApiError(412, 'VERSION_CONFLICT')
+  }
+
   function requestBody(): ExpenseCreateInput {
     const memoText = memo.value.trim()
     return {
@@ -212,7 +227,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
         return field ? FIELD_MESSAGES[field] : '입력한 내용을 다시 확인해 주세요.'
       }
       case 'TRIP_COMPLETED':
-        return '완료한 여행이라 기록할 수 없어요. 여행을 다시 시작한 뒤 기록해 주세요.'
+        return '완료한 여행이라 기록할 수 없어요. 여행을 다시 시작해야 기록할 수 있어요.'
       case 'VERSION_CONFLICT':
         return '다른 곳에서 이 기록이 바뀌었어요. 최신 내용을 불러왔으니 다시 저장하면 지금 입력한 내용으로 바뀌어요.'
       case 'RESOURCE_NOT_FOUND':
@@ -237,8 +252,10 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     pending.value = true
     try {
       await categoryChoice.settle()
+      assertSameTrip()
       const body = requestBody()
       if (editingExpense) {
+        assertNotChangedSince(editingExpense.id)
         const saved = await tripStore.updateExpense(editingExpense.id, changedFields(body))
         return saved.id
       }
@@ -248,6 +265,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     } catch (failure) {
       // 결과가 불확실하면 키를 남겨 같은 본문 재제출이 같은 결과를 받게 한다.
       if (!(failure instanceof ApiError) || !isUncertain(failure)) idempotency.reset()
+      baseVersion = current.value.expenses.find((item) => item.id === editingExpense?.id)?.version ?? baseVersion
       setError(messageFor(failure), fieldFor(failure))
       return null
     } finally {

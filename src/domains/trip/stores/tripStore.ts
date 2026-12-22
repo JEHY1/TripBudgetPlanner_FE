@@ -275,6 +275,11 @@ function needsRefresh(error: unknown) {
   )
 }
 
+/** 멤버가 만든 사람 전용 작업을 했다. 화면의 역할이 낡은 것이므로 여행을 다시 읽는다. */
+function isPermissionDenied(error: unknown) {
+  return error instanceof ApiError && error.code === 'TRIP_PERMISSION_DENIED'
+}
+
 /** 404는 여행이 삭제됐거나 남의 것일 수 있으므로 여행 목록을 다시 불러온다. */
 function tripMayBeGone(error: unknown) {
   return error instanceof ApiError && error.status === 404
@@ -363,6 +368,11 @@ export const useTripStore = defineStore('trip', () => {
   let initializationSequence = 0
   let regionRequest: Promise<RegionDto[]> | null = null
   let selectionRequestId = 0
+  /** 화면의 여행 데이터가 바뀔 때마다 는다. 뒤에서 읽은 답이 그 사이 저장한 내용을 되돌리지 않게 한다. */
+  let revision = 0
+  let backgroundRefresh: Promise<void> | null = null
+  /** 보던 중 지워졌거나 내보내져 볼 수 없게 된 여행. 앱이 알리고 화면을 옮긴 뒤 비운다(`useLostTrip`). */
+  const lostTrip = ref<{ id: string; name: string } | null>(null)
 
   const current = computed(
     () => workspaces.value.find((workspace) => workspace.trip.id === currentId.value) ?? EMPTY_WORKSPACE,
@@ -402,6 +412,9 @@ export const useTripStore = defineStore('trip', () => {
       status: dto.status,
       completedAt: dto.completedAt,
       version: dto.version,
+      myRole: dto.myRole === 'EDITOR' ? 'EDITOR' : 'OWNER',
+      owner: dto.owner ?? null,
+      memberCount: dto.memberCount ?? 1,
     }
   }
 
@@ -527,6 +540,94 @@ export const useTripStore = defineStore('trip', () => {
   function withBudgetSummary(item: Trip, summary: BudgetSummaryDto | null): Trip {
     if (!summary || summary.version < item.version) return item
     return { ...item, budget: summary.budget, initialBudget: summary.initialBudget, version: summary.version }
+  }
+
+  /** 여행 목록의 답을 반영한다. 이미 불러온 장소, 예산, 소비는 그대로 둔다. */
+  function applyTripList(tripDtos: TripDto[]) {
+    revision++
+    const previous = new Map(workspaces.value.map((workspace) => [workspace.trip.id, workspace]))
+    workspaces.value = tripDtos.map((dto) => {
+      const existing = previous.get(dto.id)
+      return existing
+        ? { ...existing, trip: toTrip(dto) }
+        : {
+            trip: toTrip(dto),
+            places: [],
+            removedPlaces: [],
+            expenses: [],
+            expensesError: null,
+            pendingLocalExpenses: [],
+            budget: null,
+            budgetError: null,
+          }
+    })
+  }
+
+  /** 현재 여행이 목록에서 사라졌으면 알릴 수 있게 남기고 첫 여행을 고른다. */
+  async function leaveMissingCurrent(before: Trip) {
+    if (workspaces.value.some(({ trip: item }) => item.id === currentId.value)) return
+    if (before.id) lostTrip.value = { id: before.id, name: before.name }
+    const nextId = workspaces.value[0]?.trip.id ?? ''
+    currentId.value = ''
+    if (nextId) await selectTrip(nextId)
+  }
+
+  /** 앱이 사라진 여행을 알리고 화면을 옮긴 뒤 부른다. */
+  function clearLostTrip() {
+    lostTrip.value = null
+  }
+
+  /** 404를 받은 여행이 아직 있는지 확인한다. 없어졌으면 다른 여행으로 옮긴다. */
+  async function checkTripAfterNotFound(error: unknown) {
+    if (tripMayBeGone(error)) await refreshTripList().catch(() => undefined)
+  }
+
+  /**
+   * 화면에 다시 돌아왔을 때 여행 목록과 현재 여행을 뒤에서 다시 읽는다. 로딩이나 오류를 보여 주지 않고,
+   * 실패한 부분은 보던 내용을 그대로 둔다. 읽는 사이 저장한 것이 있거나 바뀐 것이 없으면 아무것도 바꾸지 않는다.
+   */
+  function refreshInBackground(): Promise<void> {
+    if (backgroundRefresh) return backgroundRefresh
+    const requestOwner = ownerId
+    const id = currentId.value
+    if (!requestOwner || !id || !initialized.value || loading.value || selectionLoading.value) return Promise.resolve()
+    const startedAt = revision
+    const run = (async () => {
+      const [list, data] = await Promise.allSettled([listTrips(), loadCurrentWorkspace(id)])
+      const unchanged = () => ownerId === requestOwner && currentId.value === id && revision === startedAt && !selectionLoading.value
+      if (!unchanged() || list.status === 'rejected') return
+      const before = trip.value
+      const known = new Set(list.value.map((dto) => dto.id))
+      const listChanged =
+        list.value.length !== workspaces.value.length ||
+        workspaces.value.some(({ trip: item }) => {
+          const dto = list.value.find((candidate) => candidate.id === item.id)
+          return !dto || JSON.stringify(toTrip(dto)) !== JSON.stringify(item)
+        })
+      if (listChanged) applyTripList(list.value)
+      if (!known.has(id)) {
+        await leaveMissingCurrent(before)
+        return
+      }
+      if (data.status === 'rejected') return
+      const index = workspaceIndex(id)
+      const { budget, budgetError, expenses, expensesError, ...rest } = data.value
+      const next = {
+        ...workspaces.value[index],
+        ...rest,
+        ...(budgetError ? {} : { budget, budgetError }),
+        ...(expensesError ? {} : { expenses, expensesError }),
+      }
+      if (JSON.stringify(next) === JSON.stringify(workspaces.value[index])) return
+      revision++
+      workspaces.value[index] = next
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        backgroundRefresh = null
+      })
+    backgroundRefresh = run
+    return run
   }
 
   function toTripDto(item: Trip): TripDto {
@@ -706,7 +807,10 @@ export const useTripStore = defineStore('trip', () => {
       startLocalExpenseMigration(id)
     } catch (error) {
       if (requestId === selectionRequestId) {
-        loadError.value = errorCode(error)
+        const known = currentId.value && currentId.value !== id
+        // 고르려던 여행이 그 사이 없어졌으면 보던 여행은 그대로 두고 목록에서만 뺀다.
+        if (known && tripMayBeGone(error)) workspaces.value = workspaces.value.filter(({ trip: item }) => item.id !== id)
+        else loadError.value = errorCode(error)
       }
       throw error
     } finally {
@@ -759,27 +863,9 @@ export const useTripStore = defineStore('trip', () => {
     if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
     const tripDtos = await listTrips()
     assertOwner(requestOwner)
-    const previous = new Map(workspaces.value.map((workspace) => [workspace.trip.id, workspace]))
-    workspaces.value = tripDtos.map((dto) => {
-      const existing = previous.get(dto.id)
-      return existing
-        ? { ...existing, trip: toTrip(dto) }
-        : {
-            trip: toTrip(dto),
-            places: [],
-            removedPlaces: [],
-            expenses: [],
-            expensesError: null,
-            pendingLocalExpenses: [],
-            budget: null,
-            budgetError: null,
-          }
-    })
-    if (!workspaces.value.some(({ trip: item }) => item.id === currentId.value)) {
-      const nextId = workspaces.value[0]?.trip.id ?? ''
-      currentId.value = ''
-      if (nextId) await selectTrip(nextId)
-    }
+    const before = trip.value
+    applyTripList(tripDtos)
+    await leaveMissingCurrent(before)
   }
 
   /** 쓰기 실패 뒤 화면 상태를 맞춘다. 원래 오류는 호출한 쪽에서 다시 던진다. */
@@ -797,7 +883,7 @@ export const useTripStore = defineStore('trip', () => {
     reportMissingPrecondition(error)
     try {
       if (tripMayBeGone(error)) await refreshTripList()
-      else if (needsRefresh(error)) await refreshCurrent()
+      else if (isPermissionDenied(error) || needsRefresh(error)) await refreshCurrent()
     } catch {
       // 새로고침 실패는 원래 오류 안내로 충분하다. 다만 404는 원인을 알 수 없다고 표시해 둔다.
       markUnverified()
@@ -836,14 +922,24 @@ export const useTripStore = defineStore('trip', () => {
       if (ownerId === requestOwner && error instanceof ApiError && error.status === 404) {
         // 이미 삭제된 여행: 목록에서 사라졌다면 삭제 성공과 같게 본다.
         await refreshTripList()
-        if (!workspaces.value.some(({ trip: item }) => item.id === tripId)) return
+        if (!workspaces.value.some(({ trip: item }) => item.id === tripId)) {
+          // 지우려던 여행이므로 사라졌다고 따로 알리지 않는다.
+          if (lostTrip.value?.id === tripId) clearLostTrip()
+          return
+        }
       } else if (ownerId === requestOwner && tripId === currentId.value) {
         await recoverFromWriteError(error, requestOwner)
-      } else if (ownerId === requestOwner && error instanceof ApiError && error.status === 412) {
+      } else if (ownerId === requestOwner && error instanceof ApiError && (error.status === 412 || isPermissionDenied(error))) {
         await refreshTripList().catch(() => undefined)
       }
       throw error
     }
+    await dropTrip(tripId)
+  }
+
+  /** 지웠거나 나온 여행을 목록에서 빼고, 보던 여행이었으면 첫 여행을 고른다. */
+  async function dropTrip(tripId: string) {
+    revision++
     const wasCurrent = currentId.value === tripId
     workspaces.value = workspaces.value.filter(({ trip: item }) => item.id !== tripId)
     if (wasCurrent) {
@@ -855,7 +951,16 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
+  /** 멤버 목록에서 센 인원으로 맞춘다. */
+  function setMemberCount(tripId: string, memberCount: number) {
+    const index = workspaceIndex(tripId)
+    if (index < 0 || workspaces.value[index].trip.memberCount === memberCount) return
+    revision++
+    workspaces.value[index] = { ...workspaces.value[index], trip: { ...workspaces.value[index].trip, memberCount } }
+  }
+
   function updateTripInState(dto: TripDto) {
+    revision++
     const index = workspaces.value.findIndex(({ trip: item }) => item.id === dto.id)
     const workspace = index >= 0 ? workspaces.value[index] : null
     if (!workspace) throw new Error('TRIP_NOT_FOUND')
@@ -864,6 +969,7 @@ export const useTripStore = defineStore('trip', () => {
 
   /** 장소 쓰기 응답 `ETag`의 trip version을 반영한다. 없으면 여행을 다시 받아 version을 맞춘다. */
   async function applyTripVersion(tripId: string, version: number | null) {
+    revision++
     const index = workspaces.value.findIndex(({ trip: item }) => item.id === tripId)
     if (index < 0) return
     if (version !== null) {
@@ -890,6 +996,7 @@ export const useTripStore = defineStore('trip', () => {
   }
 
   function upsertPlace(place: SavedPlace) {
+    revision++
     const isOther = (item: SavedPlace) =>
       item.id !== place.id &&
       (!place.attractionId || item.attractionId !== place.attractionId) &&
@@ -1007,6 +1114,7 @@ export const useTripStore = defineStore('trip', () => {
 
   /** 예산 요약을 반영하고, 응답이 더 새 버전이면 trip의 예산·version도 맞춘다. */
   function applyBudgetSummary(tripId: string, summary: BudgetSummaryDto, etagVersion: number | null = null) {
+    revision++
     const index = workspaceIndex(tripId)
     if (index < 0) return
     const workspace = workspaces.value[index]
@@ -1035,6 +1143,7 @@ export const useTripStore = defineStore('trip', () => {
       if (ownerId === requestOwner && index >= 0) {
         workspaces.value[index] = { ...workspaces.value[index], budgetError: errorCode(error) }
       }
+      if (ownerId === requestOwner) await checkTripAfterNotFound(error)
       throw error
     }
   }
@@ -1047,14 +1156,15 @@ export const useTripStore = defineStore('trip', () => {
   /**
    * 전체 예산과 공통 비용 3개를 한 번에 대입한다(`PUT /budget`, If-Match = trip version).
    * 장소별 예상 비용은 `setPlaceBudget`으로 따로 저장한다.
+   * `version`에는 사용자가 금액을 보고 고치기 시작한 때의 버전을 준다.
    */
-  async function saveBudget(input: BudgetUpdateInput) {
+  async function saveBudget(input: BudgetUpdateInput, version = trip.value.version) {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
     const requestOwner = ownerId
     if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
     const tripId = trip.value.id
     try {
-      const { summary, tripVersion } = await updateBudgetRequest(tripId, trip.value.version, input)
+      const { summary, tripVersion } = await updateBudgetRequest(tripId, version, input)
       assertOwner(requestOwner)
       useNotificationStore().scheduleUnreadRefresh()
       applyBudgetSummary(tripId, summary, tripVersion)
@@ -1111,6 +1221,7 @@ export const useTripStore = defineStore('trip', () => {
   /* ---------------- 소비 (서버 원장) ---------------- */
 
   function setExpenses(tripId: string, update: (expenses: Expense[]) => Expense[]) {
+    revision++
     const index = workspaceIndex(tripId)
     if (index < 0) return
     const workspace = workspaces.value[index]
@@ -1131,6 +1242,7 @@ export const useTripStore = defineStore('trip', () => {
     assertOwner(requestOwner)
     const index = workspaceIndex(tripId)
     if (index >= 0) workspaces.value[index] = { ...workspaces.value[index], ...state }
+    if (state.expensesError === 'RESOURCE_NOT_FOUND') await refreshTripList().catch(() => undefined)
     if (state.expensesError) throw new Error(state.expensesError)
     startLocalExpenseMigration(tripId)
   }
@@ -1357,6 +1469,8 @@ export const useTripStore = defineStore('trip', () => {
 
   function resetDemo() {
     initializationSequence++
+    revision++
+    lostTrip.value = null
     workspaces.value = []
     currentId.value = ''
     regions.value = []
@@ -1377,6 +1491,12 @@ export const useTripStore = defineStore('trip', () => {
 
   return {
     isTripListUnverifiedAfter,
+    lostTrip,
+    clearLostTrip,
+    checkTripAfterNotFound,
+    refreshInBackground,
+    dropTrip,
+    setMemberCount,
     workspaces,
     current,
     trip,

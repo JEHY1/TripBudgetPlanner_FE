@@ -31,7 +31,7 @@ export function classifyAddPlaceNotFound(
 /** 장소 쓰기 오류 안내. 분기는 Problem `code`로만 한다. */
 export function placeErrorText(cause: unknown, fallback: string): string {
   if (!(cause instanceof ApiError)) return fallback
-  if (cause.code === 'TRIP_COMPLETED') return '완료한 여행은 수정할 수 없어요. 리포트에서 여행을 다시 시작해 주세요.'
+  if (cause.code === 'TRIP_COMPLETED') return '완료한 여행은 수정할 수 없어요. 여행을 다시 시작해야 고칠 수 있어요.'
   // 412: 스토어가 최신 여행·장소를 다시 불러온 뒤이므로 다시 누르면 새 version으로 보낸다.
   if (cause.status === 412 || cause.code === 'VERSION_CONFLICT') return '여행 정보가 다른 곳에서 바뀌어 최신 정보를 다시 불러왔어요. 확인한 뒤 다시 시도해 주세요.'
   // 428/400 INVALID_IF_MATCH: If-Match 누락·형식 오류(구현 오류). 다시 불러온 뒤 재시도하도록 안내한다.

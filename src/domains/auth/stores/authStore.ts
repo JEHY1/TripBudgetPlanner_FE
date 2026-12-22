@@ -15,6 +15,7 @@ import {
 } from '@/shared/api/client'
 import { useChatStore } from '@/domains/chat/stores/chatStore'
 import { clearPendingAddition } from '@/domains/transport/pendingAddition'
+import { useMemberStore } from '@/domains/sharing/stores/memberStore'
 import { useDraftStore } from './draftStore'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -33,6 +34,7 @@ export const useAuthStore = defineStore('auth', () => {
     useNotificationStore().reset()
     useWebPushStore().reset()
     useChatStore().reset()
+    useMemberStore().reset()
   }
 
   async function initialize(): Promise<boolean> {
@@ -73,6 +75,7 @@ export const useAuthStore = defineStore('auth', () => {
       useNotificationStore().reset()
       useWebPushStore().reset()
       useChatStore().reset()
+      useMemberStore().reset()
     }
     useDraftStore().keepOnlyFor(result.user.id)
     useChatStore().keepQuestionOnlyFor(result.user.id)

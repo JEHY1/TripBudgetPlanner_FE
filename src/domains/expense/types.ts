@@ -1,3 +1,5 @@
+import type { ActorDto } from '@/domains/trip/api'
+
 export type ExpenseCategory = 'admission' | 'food' | 'cafe' | 'shopping' | 'transport' | 'lodging' | 'etc'
 
 /** 공통 비용 항목 (장소에 속하지 않는 소비) */
@@ -25,4 +27,6 @@ export interface Expense {
   createdAt: string // UTC ISO-8601
   updatedAt: string // UTC ISO-8601
   version: number
+  /** 기록한 사람. 돈을 낸 사람이 아니다. 여행 공유 전의 서버에는 없다. */
+  recordedBy?: ActorDto | null
 }

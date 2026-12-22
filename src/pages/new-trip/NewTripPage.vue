@@ -8,7 +8,9 @@ import AmountEntryLayout from '@/shared/components/form/AmountEntryLayout.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ChatEntryCard from '@/domains/chat/components/ChatEntryCard.vue'
 import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
+import { usePinnedTrip } from '@/domains/trip/composables/usePinnedTrip'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { OWNER_ONLY_MESSAGE } from '@/domains/trip/types'
 import { useAmountInput } from '@/shared/composables/useAmountInput'
 import { useLeaveConfirm } from '@/shared/composables/useLeaveConfirm'
 import { useStepRoute } from '@/shared/composables/useStepRoute'
@@ -30,6 +32,10 @@ const name = ref(editing.value ? editingTrip.value.name : '')
 const regionId = ref<string | null>(editing.value ? editingTrip.value.regionId : null)
 /** 수정에서 지역을 바꿨는지 가리는 기준. 바꾸지 않았으면 보내지 않아, 없어진 지역이 이름·기간 저장을 막지 않는다. */
 const originalRegionId = regionId.value
+/** 고치기 시작한 여행 정보. 그 사이 뒤에서 다시 읽어 바뀌었으면 덮어쓰기 전에 한 번 알린다. */
+const savedInfo = () => JSON.stringify([editingTrip.value.name, editingTrip.value.regionId, editingTrip.value.startDate, editingTrip.value.endDate])
+const { changed: tripChanged } = usePinnedTrip()
+let openedInfo = savedInfo()
 const startDate = ref(editing.value ? editingTrip.value.startDate : todaySeoulISO())
 const endDate = ref(editing.value ? editingTrip.value.endDate : todaySeoulISO())
 const budget = useAmountInput(0)
@@ -180,6 +186,8 @@ function errorText(cause: unknown) {
         ? `${names.join(', ')}의 방문일이 새 기간 밖이에요. 방문일을 먼저 비우거나 옮겨 주세요.`
         : '새 기간 밖에 방문일이 있는 장소가 있어요. 방문일을 먼저 비우거나 옮겨 주세요.'
     }
+    case 'TRIP_PERMISSION_DENIED':
+      return OWNER_ONLY_MESSAGE
     case 'TRIP_COMPLETED':
       return '완료한 여행은 수정할 수 없어요. 리포트에서 여행을 다시 시작해 주세요.'
     case 'BUDGET_UPDATE_NOT_SUPPORTED':
@@ -212,6 +220,8 @@ async function submit() {
   error.value = null
   try {
     if (editing.value) {
+      if (tripChanged.value) throw new ApiError(404, 'RESOURCE_NOT_FOUND')
+      if (openedInfo !== savedInfo()) throw new ApiError(412, 'VERSION_CONFLICT')
       await tripStore.updateTrip({
         name: name.value.trim(),
         regionId: regionId.value === originalRegionId ? undefined : regionId.value,
@@ -240,6 +250,7 @@ async function submit() {
     await steps.finish({ path: '/done', query: { type: 'trip' } })
   } catch (cause) {
     if (cause instanceof ApiError && cause.code === 'INVALID_REGION') await tripStore.reloadRegions()
+    openedInfo = savedInfo()
     error.value = errorText(cause)
   } finally {
     pending.value = false

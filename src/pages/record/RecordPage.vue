@@ -15,12 +15,14 @@ import PerformanceAttribution from '@/domains/performance/components/Performance
 import { useRecordForm, type RecordDraft } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
+import { useRecorder } from '@/domains/expense/composables/useRecorder'
+import { isTripOwner } from '@/domains/trip/types'
 import { useSessionDraft } from '@/domains/auth/composables/useSessionDraft'
 import { useLeaveConfirm } from '@/shared/composables/useLeaveConfirm'
 import { useStepRoute } from '@/shared/composables/useStepRoute'
 import { useToast } from '@/shared/composables/useToast'
 import { ApiError } from '@/shared/api/client'
-import { deleteReceiptImage, getReceiptImage } from '@/domains/receipt/api'
+import { deleteReceiptImage, getReceipt, getReceiptImage } from '@/domains/receipt/api'
 
 const QUICK_ADDS = [
   { label: '+5천', value: 5_000 },
@@ -92,14 +94,27 @@ const receiptSheet = ref(false)
 const receiptImageUrl = ref<string | null>(null)
 const receiptImageState = ref<'loading' | 'ready' | 'expired' | 'error'>('loading')
 const deletingImage = ref(false)
+/** 사진은 올린 사람과 만든 사람만 지운다. 멤버가 아직 확인하지 못했으면 null */
+const canDeleteImage = ref<boolean | null>(null)
+const tripId = trip.value.id
+const { recorderOf } = useRecorder()
+const recorder = computed(() => (form.editingExpense ? recorderOf(form.editingExpense)?.name : null))
+
+/** 만든 사람은 언제나 지울 수 있어 묻지 않는다. 확인하지 못했으면 누르게 두고 서버의 답을 따른다. */
+async function checkImageDeletable(receiptId: string) {
+  canDeleteImage.value = isTripOwner(trip.value) ? true : null
+  if (canDeleteImage.value) return
+  canDeleteImage.value = await getReceipt(tripId, receiptId).then((receipt) => receipt.canDelete !== false, () => true)
+}
 
 async function openReceipt() {
   const receiptId = form.editingExpense?.receiptId
   if (!receiptId) return
   receiptSheet.value = true
   receiptImageState.value = 'loading'
+  void checkImageDeletable(receiptId)
   try {
-    const blob = await getReceiptImage(trip.value.id, receiptId)
+    const blob = await getReceiptImage(tripId, receiptId)
     if (receiptImageUrl.value) URL.revokeObjectURL(receiptImageUrl.value)
     receiptImageUrl.value = URL.createObjectURL(blob)
     receiptImageState.value = 'ready'
@@ -113,13 +128,16 @@ async function removeReceiptImage() {
   if (!receiptId || deletingImage.value) return
   deletingImage.value = true
   try {
-    await deleteReceiptImage(trip.value.id, receiptId)
+    await deleteReceiptImage(tripId, receiptId)
     if (receiptImageUrl.value) URL.revokeObjectURL(receiptImageUrl.value)
     receiptImageUrl.value = null
     receiptImageState.value = 'expired'
     toast.show('영수증 이미지를 삭제했어요. 기록은 그대로 남아요.')
-  } catch {
-    toast.show('이미지를 삭제하지 못했어요. 다시 시도해 주세요.')
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.code === 'TRIP_PERMISSION_DENIED') {
+      canDeleteImage.value = false
+      void tripStore.refreshCurrent().catch(() => undefined)
+    } else toast.show('이미지를 삭제하지 못했어요. 다시 시도해 주세요.')
   } finally {
     deletingImage.value = false
   }
@@ -234,6 +252,11 @@ async function deleteExpense() {
           <p>{{ form.editingExpense.merchantName }}</p>
         </div>
 
+        <div v-if="recorder" class="merchant">
+          <h3>기록한 사람</h3>
+          <p>{{ recorder }}</p>
+        </div>
+
         <div class="fields">
           <label>
             날짜
@@ -278,9 +301,12 @@ async function deleteExpense() {
               : '이미지를 불러오지 못했어요.'
         }}
       </p>
+      <p v-if="receiptImageState === 'ready' && canDeleteImage === false" class="receipt-note">
+        사진은 올린 사람과 여행을 만든 사람만 삭제할 수 있어요.
+      </p>
       <template #footer>
         <button
-          v-if="receiptImageState === 'ready'"
+          v-if="receiptImageState === 'ready' && canDeleteImage"
           type="button"
           class="secondary"
           :disabled="deletingImage"

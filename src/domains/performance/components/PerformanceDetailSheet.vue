@@ -135,7 +135,7 @@ watch(saved, (now) => {
 watch(completed, (now) => {
   if (!now || !costing.value) return
   costing.value = null
-  error.value = '여행이 완료돼 예상 비용을 바꿀 수 없어요. 다시 시작한 뒤 바꿔 주세요.'
+  error.value = '여행이 완료돼 예상 비용을 바꿀 수 없어요. 여행을 다시 시작해야 바꿀 수 있어요.'
 })
 </script>
 
@@ -224,7 +224,7 @@ watch(completed, (now) => {
       </div>
       <PerformanceAttribution />
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-if="completed && !saved" class="hint">완료한 여행에는 담을 수 없어요. 담으려면 여행을 다시 시작해 주세요.</p>
+      <p v-if="completed && !saved" class="hint">완료한 여행에는 담을 수 없어요. 여행을 다시 시작해야 담을 수 있어요.</p>
     </div>
 
     <template #footer>

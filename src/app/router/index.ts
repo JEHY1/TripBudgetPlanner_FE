@@ -3,6 +3,8 @@ import TabLayout from '@/app/layouts/TabLayout.vue'
 import HomePage from '@/pages/home/HomePage.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { isTripOwner, isTripShared, OWNER_ONLY_MESSAGE } from '@/domains/trip/types'
+import { useToast } from '@/shared/composables/useToast'
 import { resolvePushOpenTarget } from '@/domains/notification/pushOpen'
 
 const routes: RouteRecordRaw[] = [
@@ -26,6 +28,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/receipt', name: 'receipt', component: () => import('@/pages/receipt/ReceiptPage.vue') },
   { path: '/trips/new', name: 'new-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
   { path: '/trips/:tripId/edit', name: 'edit-trip', component: () => import('@/pages/new-trip/NewTripPage.vue') },
+  { path: '/trips/:tripId/members', name: 'trip-members', component: () => import('@/pages/members/MembersPage.vue') },
   { path: '/done', name: 'done', component: () => import('@/pages/done/DonePage.vue') },
   { path: '/account', name: 'account', component: () => import('@/pages/account/AccountPage.vue') },
   { path: '/notifications', name: 'notifications', component: () => import('@/pages/notifications/NotificationsPage.vue') },
@@ -91,8 +94,19 @@ router.beforeEach(async (to) => {
       }
       if (auth.user?.id !== userId) return false
     }
-    if (to.name === 'edit-trip' && requestedTrip.status === 'COMPLETED') return { name: 'home' }
+    // 고르면서 다시 읽은 역할과 상태로 판단한다.
+    const trip = trips.trip
+    if (to.name === 'edit-trip' && !isTripOwner(trip)) {
+      useToast().show(OWNER_ONLY_MESSAGE)
+      return { name: 'home' }
+    }
+    if (to.name === 'edit-trip' && trip.status === 'COMPLETED') return { name: 'home' }
+    // 혼자 쓰는 여행(여행 공유가 없는 서버 포함)에는 볼 멤버가 없다.
+    if (to.name === 'trip-members' && !isTripShared(trip)) return { name: 'home' }
   }
+
+  // 결산은 만든 사람만 한다. 주소로 바로 들어온 멤버에게는 리포트만 보여 준다.
+  if (to.name === 'done' && to.query.type === 'complete' && !isTripOwner(trips.trip)) return { name: 'report' }
 
   return true
 })

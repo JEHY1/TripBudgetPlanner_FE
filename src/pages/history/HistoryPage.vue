@@ -8,6 +8,7 @@ import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
 import { matchesExpenseKeyword, useExpenseRows, toExpenseRow } from '@/domains/expense/composables/useExpenseRows'
+import { useRecorder } from '@/domains/expense/composables/useRecorder'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
@@ -21,7 +22,7 @@ const { current } = storeToRefs(tripStore)
 /** 확정·취소·만료 전 영수증 (`GET /trips/{tripId}/receipts`, 끝 페이지까지). 실패하면 안내만 숨긴다. */
 const pendingReceipts = ref<ReceiptDto[]>([])
 watch(
-  () => [current.value.trip.id, current.value.trip.status] as const,
+  [() => current.value.trip.id, () => current.value.trip.status] as const,
   async ([tripId, status]) => {
     pendingReceipts.value = []
     if (!tripId || status === 'COMPLETED') return
@@ -63,6 +64,7 @@ async function retryMigration() {
   }
 }
 const { sorted } = useExpenseRows()
+const { recorderOf } = useRecorder()
 const { spent } = useBudgetSummary()
 const { tripDates } = useTripSchedule()
 
@@ -99,7 +101,7 @@ const groups = computed(() => {
       date,
       label: `${dayIndex >= 0 ? `${dayIndex + 1}일차 · ` : '여행 기간 외 · '}${formatLongDay(date)}`,
       total: formatWon(list.reduce((s, e) => s + e.amount, 0)),
-      rows: list.map((e) => toExpenseRow(e, false)),
+      rows: list.map((e) => toExpenseRow(e, false, recorderOf(e)?.text)),
     }
   })
 })

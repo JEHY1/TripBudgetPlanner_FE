@@ -11,6 +11,10 @@ import PerformanceAttribution from '@/domains/performance/components/Performance
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { isTripShared } from '@/domains/trip/types'
+import { usePinnedTrip } from '@/domains/trip/composables/usePinnedTrip'
+import { actorName } from '@/domains/sharing/people'
+import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import { CATEGORY_ORDER, COMMON_COSTS, COMMON_COST_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
 import { useExpenseCategory } from '@/domains/expense/composables/useExpenseCategory'
@@ -113,7 +117,18 @@ function restoreReview() {
   })
 }
 
-const tripId = computed(() => trip.value.id)
+/** 이 화면을 연 여행. 그 여행이 사라져 앱의 여행이 바뀌어도 다른 여행에 올리거나 확정하지 않는다. */
+const { tripId } = usePinnedTrip()
+const auth = useAuthStore()
+
+/** 취소는 올린 사람과 만든 사람만 한다. 이 값을 주지 않는 서버에서는 지금처럼 할 수 있다. */
+const canCancel = computed(() => receipt.value?.canDelete !== false)
+
+/** 다른 사람이 올린 영수증이면 누가 올렸는지 */
+function uploaderText(item: ReceiptDto) {
+  const name = item.uploadedBy?.userId === auth.user?.id ? null : actorName(item.uploadedBy)
+  return name ? `${name} 님이 올림` : '올림'
+}
 
 function leave() {
   pollAbort?.abort()
@@ -196,6 +211,7 @@ async function onFile(event: Event) {
     if (!isUncertainResult(failure)) uploadKeys.reset()
     phase.value = 'pick'
     const code = failure instanceof ApiError ? failure.code : null
+    await tripStore.checkTripAfterNotFound(failure)
     error.value =
       (code && UPLOAD_MESSAGES[code]) ||
       (isUncertainResult(failure)
@@ -337,6 +353,14 @@ async function cancel() {
     await cancelReceipt(tripId.value, current.id)
     toast.show('영수증을 취소했어요.')
   } catch (failure) {
+    if (failure instanceof ApiError && failure.code === 'TRIP_PERMISSION_DENIED') {
+      confirmingCancel.value = false
+      receipt.value = { ...current, canDelete: false }
+      toast.show('올린 사람과 여행을 만든 사람만 취소할 수 있어요.')
+      busy.value = false
+      void tripStore.refreshCurrent().catch(() => undefined)
+      return
+    }
     // 이미 확정된 영수증은 취소할 수 없다(소비는 이미 만들어짐).
     if (failure instanceof ApiError && failure.code === 'RECEIPT_ALREADY_CONFIRMED') {
       toast.show('이미 기록된 영수증이에요.')
@@ -464,6 +488,7 @@ async function confirm() {
       return
     }
     if (!isUncertainResult(failure)) confirmKeys.reset()
+    await tripStore.checkTripAfterNotFound(failure)
     const code = failure instanceof ApiError ? failure.code : null
     if (code === 'RECEIPT_NOT_READY') applyReceipt(await getReceipt(tripId.value, current.id).catch(() => current))
     if (code === 'INVALID_TRIP_PLACE') {
@@ -497,6 +522,7 @@ onMounted(async () => {
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 404) {
       phase.value = 'closed'
+      await tripStore.checkTripAfterNotFound(failure)
     } else {
       phase.value = 'loadError'
     }
@@ -558,6 +584,7 @@ const closedText = computed(() => {
         <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="onFile" />
       </label>
       <p class="hint">JPG·PNG·WebP, 10MB·4,000만 화소 이하</p>
+      <p v-if="isTripShared(trip)" class="hint">함께하는 사람 모두 이 사진을 볼 수 있어요.</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button type="button" class="link" @click="manualEntry">카메라를 쓸 수 없나요? 직접 기록하기</button>
 
@@ -576,7 +603,7 @@ const closedText = computed(() => {
           @click="openUnsettled(item)"
         >
           <span class="ellipsis">{{ unsettledTitle(item) }}</span>
-          <small>{{ formatMonthDay(seoulISODate(item.uploadedAt)) }} 올림 · {{ UNSETTLED_LABELS[item.status] }}</small>
+          <small>{{ formatMonthDay(seoulISODate(item.uploadedAt)) }} {{ uploaderText(item) }} · {{ UNSETTLED_LABELS[item.status] }}</small>
         </button>
       </section>
     </div>
@@ -604,7 +631,8 @@ const closedText = computed(() => {
       >
         {{ FAILURE_ACTIONS[action].label }}
       </button>
-      <button type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
+      <button v-if="canCancel" type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
+      <p v-else class="hint">영수증 취소는 올린 사람과 여행을 만든 사람만 할 수 있어요.</p>
     </div>
 
     <!-- 4. 검토 -->
@@ -701,7 +729,8 @@ const closedText = computed(() => {
       <div class="bottom">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? '기록 중…' : '이 내용으로 기록하기' }}</button>
-        <button type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
+        <button v-if="canCancel" type="button" class="link" :disabled="busy" @click="askCancel">영수증 취소</button>
+        <p v-else class="cancel-note">영수증 취소는 올린 사람과 여행을 만든 사람만 할 수 있어요.</p>
       </div>
     </template>
 
@@ -754,6 +783,12 @@ const closedText = computed(() => {
   font-size: 12px;
   font-weight: 500;
   color: var(--color-text-faint);
+}
+.cancel-note {
+  padding: 10px 0 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
 .inline-link {
   font-weight: 700;

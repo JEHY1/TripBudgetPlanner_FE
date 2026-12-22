@@ -47,7 +47,7 @@ export function useFinalReport() {
 
   watch(
     // 다른 기기에서 다시 결산했으면 상태는 같고 완료 시각만 바뀐다.
-    () => [trip.value.id, trip.value.status, trip.value.completedAt] as const,
+    [() => trip.value.id, () => trip.value.status, () => trip.value.completedAt],
     () => {
       report.value = null
       loaded.value = false

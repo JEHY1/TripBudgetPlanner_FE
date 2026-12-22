@@ -1,6 +1,18 @@
 import { onScopeDispose, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter, type RouteLocationNormalized } from 'vue-router'
 
+let forced = false
+
+/** 작성 중이던 여행이 사라졌을 때처럼, 남길 수 없는 내용이라 묻지 않고 떠난다. */
+export async function leaveWithoutAsking(navigate: () => Promise<unknown>) {
+  forced = true
+  try {
+    await navigate()
+  } finally {
+    forced = false
+  }
+}
+
 /**
  * 작성 중에 화면을 떠나려 하면 이동을 멈추고 확인 시트를 띄우게 한다. `setup`에서 부른다.
  * 세션이 끝나 로그인 화면으로 가는 이동은 막지 않는다(작성 내용은 `useSessionDraft`가 보관한다).
@@ -24,7 +36,7 @@ export function useLeaveConfirm(shouldAsk: (to: RouteLocationNormalized) => bool
   )
 
   onBeforeRouteLeave((to) => {
-    if (allowed || to.name === 'login' || !shouldAsk(to)) return true
+    if (allowed || forced || to.name === 'login' || !shouldAsk(to)) return true
     const delta = currentPosition() - position
     // 버린 입력 화면은 기록에 남기지 않는다. 뒤로·앞으로 가기였으면 같은 만큼 다시 옮긴다.
     resume =
