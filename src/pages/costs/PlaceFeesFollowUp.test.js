@@ -150,10 +150,36 @@ describe('이어 받기', () => {
     await openFees()
     await settle()
     expect(server.feeCalls).toHaveLength(1)
-    expect(text()).toContain('1곳의 요금을 불러오지 못했어요.')
+    expect(text()).toContain('1곳의 요금을 불러오지 못했어요. 10분쯤 뒤에 다시 시도해 주세요.')
     await click(results(), '다시 시도')
     expect(server.feeCalls).toHaveLength(2)
     expect(rowText(1)).toContain('1,000원부터')
+  })
+})
+
+describe('다시 시도해도 실패하면', () => {
+  const failed = () => placeFees([feeItem(1), waitingItem(2, 'FAILED')])
+  const later = '아직 1곳의 요금을 불러오지 못했어요. 10분쯤 뒤에 다시 시도해 주세요.'
+
+  it('누를 때마다 눌렸다는 것과 아직 안 된다는 것을 알리고, 직접 넣을 수 있다', async () => {
+    serveReplies([failed()])
+    await openFees()
+    await click(results(), '다시 시도')
+    expect(text()).toContain(`다시 시도했지만 ${later}`)
+    expect(status()).toContain(`다시 시도했지만 ${later}`)
+    await click(results(), '다시 시도')
+    expect(text()).toContain(`2번 다시 시도했지만 ${later}`)
+    expect(server.feeCalls).toHaveLength(3)
+    expect(button(feeRows()[1], '직접 입력')).toBeTruthy()
+  })
+
+  it('기간을 바꾸면 다시 시도한 횟수를 처음부터 센다', async () => {
+    serveReplies([failed()])
+    await openFees()
+    await click(results(), '다시 시도')
+    await setTo('2026-12-25')
+    expect(text()).toContain('1곳의 요금을 불러오지 못했어요. 10분쯤 뒤에')
+    expect(text()).not.toContain('다시 시도했지만')
   })
 })
 

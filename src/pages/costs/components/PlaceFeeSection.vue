@@ -77,11 +77,29 @@ const checkedCount = computed(() => items.value.length - pendingCount.value - fa
 const knownCount = computed(() => items.value.filter((item) => item.fee.sortAmount !== null).length)
 const unknownCount = computed(() => items.value.length - knownCount.value)
 
+/** 불러오지 못한 곳을 사용자가 다시 시도한 횟수. 실패한 곳이 없어지거나 기간을 바꾸면 처음부터 센다. */
+const failedRetries = ref(0)
+watch(failedCount, (count) => {
+  if (!count) failedRetries.value = 0
+})
+/**
+ * 서버는 실패한 곳을 10분 동안 다시 부르지 않고 바로 실패로 답한다.
+ * 그 안에 누르면 결과가 같으므로, 눌렸다는 것을 횟수로 알린다.
+ */
+const failedText = computed(() => {
+  if (!failedCount.value) return ''
+  const times = failedRetries.value > 1 ? `${failedRetries.value}번 ` : ''
+  const failed = failedRetries.value
+    ? `${times}다시 시도했지만 아직 ${failedCount.value}곳의 요금을 불러오지 못했어요.`
+    : `${failedCount.value}곳의 요금을 불러오지 못했어요.`
+  return `${failed} 10분쯤 뒤에 다시 시도해 주세요.`
+})
+
 /** 낭독기에는 단계가 바뀔 때만 알린다. 확인한 수는 화면에서만 바뀐다. */
 const announcement = computed(() => {
   if (checking.value) return result.value ? '나머지 장소의 요금을 이어서 확인하고 있어요.' : '담은 장소의 요금을 확인하고 있어요.'
   if (!items.value.length) return ''
-  return `${items.value.length}곳 중 ${knownCount.value}곳의 금액을 확인했어요.`
+  return `${items.value.length}곳 중 ${knownCount.value}곳의 금액을 확인했어요. ${failedText.value}`.trim()
 })
 
 const heading = ref(/** @type {HTMLElement | null} */ (null))
@@ -89,6 +107,10 @@ const heading = ref(/** @type {HTMLElement | null} */ (null))
 function checkAgain() {
   heading.value?.focus({ preventScroll: true })
   fees.check()
+}
+function retryFailed() {
+  failedRetries.value += 1
+  checkAgain()
 }
 
 /* ---------- 예상 비용 ---------- */
@@ -165,8 +187,8 @@ watch(costingPlace, (now) => {
         <button type="button" @click="checkAgain">이어서 확인</button>
       </div>
       <div v-else-if="failedCount" class="notice">
-        <span>{{ failedCount }}곳의 요금을 불러오지 못했어요.</span>
-        <button type="button" @click="checkAgain">다시 시도</button>
+        <span>{{ failedText }}</span>
+        <button type="button" @click="retryFailed">다시 시도</button>
       </div>
       <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
 
