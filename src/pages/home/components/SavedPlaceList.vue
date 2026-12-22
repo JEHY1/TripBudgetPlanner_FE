@@ -37,7 +37,7 @@ function amountsOf(p: SavedPlaceView) {
       </button>
     </div>
 
-    <div class="rail no-scrollbar">
+    <div class="rail no-scrollbar" data-tour="places">
       <div v-for="p in places" :key="p.id" class="place">
         <!-- 관광 이미지(D15)는 덧씌우지 않는다: 방문 버튼은 이미지 밖(이름 줄)에 둔다. -->
         <div class="thumb">

@@ -1,6 +1,7 @@
 <script setup>
 import BudgetSummaryCard from '../components/BudgetSummaryCard.vue'
 import QuickActions from '../components/QuickActions.vue'
+import SavedPlaceList from '../components/SavedPlaceList.vue'
 import TripMembersCard from '../components/TripMembersCard.vue'
 
 /** 여행이 없을 때 튜토리얼이 가리킬 예시 화면. 지어낸 값만 보여 주고 서버에는 아무것도 만들지 않는다. */
@@ -9,6 +10,26 @@ defineProps({
   actions: { type: Array, required: true },
   sharing: { type: Boolean, required: true },
 })
+
+/** @type {import('@/domains/place/composables/useSavedPlaces').SavedPlaceView[]} */
+const PLACES = [
+  {
+    id: 'example',
+    attractionId: null,
+    performanceId: null,
+    name: '바닷가 산책길',
+    address: null,
+    imageUrl: null,
+    plannedCost: 20000,
+    visitedOn: null,
+    sortOrder: 0,
+    attraction: { id: null, regionId: null, region: null, typeId: null, type: null, name: '바닷가 산책길', description: null, image: null, address: null },
+    spent: 12000,
+    ratio: 0.6,
+    over: false,
+    visit: 'visited',
+  },
+]
 </script>
 
 <template>
@@ -26,6 +47,7 @@ defineProps({
     />
     <QuickActions :actions="actions" />
     <TripMembersCard v-if="sharing" data-tour="members" title="함께하기" sub="함께 여행할 사람을 초대해 보세요" />
+    <SavedPlaceList :places="PLACES" :completed="false" :can-mark-visited="true" />
   </section>
 </template>
 
@@ -38,6 +60,10 @@ defineProps({
 .label {
   font-size: 13px;
   color: var(--color-text-muted);
+}
+/* 지어낸 장소라 관광 정보의 출처를 붙이지 않는다 */
+.example :deep(.attribution) {
+  display: none;
 }
 .label b {
   margin-right: 4px;

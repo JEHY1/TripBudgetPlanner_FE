@@ -372,7 +372,7 @@ function goBack() {
 
       <section class="form-card">
         <h2>앱 사용법</h2>
-        <p class="tour-note">주요 기능을 1분 안팎으로 안내해 드려요.</p>
+        <p class="tour-note">앱에서 쓸 수 있는 기능을 2분 안팎으로 안내해 드려요.</p>
         <!-- 뒤로 가기가 이 화면이 아니라 홈으로 가도록 기록을 바꾼다 -->
         <button type="button" :disabled="pending" @click="router.replace({ name: 'home', query: { tour: '1' } })">튜토리얼 다시 보기</button>
       </section>

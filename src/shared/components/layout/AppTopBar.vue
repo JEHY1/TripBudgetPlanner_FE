@@ -7,7 +7,7 @@ const emit = defineEmits<{ titleClick: []; account: []; add: []; notifications: 
 
 <template>
   <header class="top-bar" data-tour-fixed>
-    <button type="button" class="title" @click="emit('titleClick')">
+    <button type="button" class="title" data-tour="trips" @click="emit('titleClick')">
       <span class="title-text ellipsis">{{ title }}</span>
       <AppIcon name="chevronDown" :size="18" :stroke-width="2" class="chevron" />
     </button>
@@ -21,7 +21,7 @@ const emit = defineEmits<{ titleClick: []; account: []; add: []; notifications: 
       <AppIcon name="bell" :size="22" :stroke-width="1.8" />
       <span v-if="unreadCount" class="badge" aria-hidden="true">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
-    <button type="button" class="account-btn" @click="emit('account')">계정</button>
+    <button type="button" class="account-btn" data-tour="account" @click="emit('account')">계정</button>
     <button type="button" class="icon-btn" data-tour="new-trip" aria-label="새 여행 만들기" @click="emit('add')">
       <AppIcon name="plus" :size="22" :stroke-width="1.8" />
     </button>

@@ -27,7 +27,7 @@ const emit = defineEmits<{ center: [] }>()
       </button>
       <RouterLink
         :to="item.to"
-        :data-tour="item.key === 'report' ? 'report' : undefined"
+        :data-tour="['history', 'report'].includes(item.key) ? item.key : undefined"
         class="tab"
         :class="{ active: item.key === activeKey }"
         :aria-current="item.key === activeKey ? 'page' : undefined"
