@@ -227,7 +227,7 @@ master push: check → publish(이미지 빌드·검사 → GHCR push) → deplo
 - **check**: Node 24.18.0에서 `npm ci`, `VITE_API_BASE_URL=/api/v1`로 `npm run build`, `npm test`.
 - **이미지**: `Dockerfile`은 Node 이미지에서 빌드하고, Caddy 이미지의 `/srv`에 `dist`만 넣습니다. Caddyfile은 들어 있지 않고 배포할 때 백엔드 저장소의 `deploy/Caddyfile`을 마운트합니다.
   `.github/scripts/build-image.sh`가 linux/arm64 이미지를 빌드하고, 실행하지 않은 채 플랫폼, `/srv` 필수 파일, `.env`나 소스가 섞이지 않았는지 검사합니다.
-- **publish**: 검사를 통과한 이미지를 `ghcr.io/jehy1/tripbudgetplanner-fe:<커밋 SHA>`로 올립니다.
+- **publish**: 검사를 통과한 이미지를 `ghcr.io/jehy1/tripbudgetplanner-fe:<커밋 SHA>`로 올립니다. 일시적으로 실패하면 최대 3번 시도하고(10초, 30초 대기), 권한 오류는 바로 실패합니다.
 - **deploy**: 배포 secrets가 모두 있고 그 커밋이 아직 `master` 최신일 때만, SSH로 VM의 배포 스크립트에 `fe <커밋 SHA>`를 넘깁니다.
   VM이 이미지를 바꿔 띄우고 헬스체크하며, 실패하면 이전 이미지로 되돌리고 job도 실패합니다. 배포는 한 번에 하나씩, 중간 취소 없이 진행하고 오래된 커밋은 건너뜁니다.
 - **운영 구성**: VM의 Caddy가 HTTPS와 보안 헤더를 맡고, 정적 파일(SPA는 `index.html`로 대체, `/assets/*`는 1년 캐시)을 내보내며 `/api/v1/*`만 백엔드로 넘깁니다. FE와 API가 같은 도메인이라 CORS가 필요 없습니다.

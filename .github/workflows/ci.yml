@@ -30,6 +30,7 @@ jobs:
         env:
           VITE_API_BASE_URL: /api/v1
       - run: npm test
+      - run: bash .github/scripts/test-push-image.sh
 
   # PR: 이미지를 빌드하고 검사만 한다. 레지스트리 로그인과 쓰기 권한이 없어 fork PR에서도 똑같이 돈다.
   image:
@@ -69,7 +70,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: docker push "$IMAGE"
+      - run: bash .github/scripts/push-image.sh "$IMAGE"
 
   # 배포 비밀값이 모두 있고 이 커밋이 아직 master의 최신일 때만 배포를 대기열에 넣는다.
   # 오래된 커밋이 대기열에 들어가면 기다리던 새 커밋의 배포를 밀어내므로 여기서 먼저 거른다.
