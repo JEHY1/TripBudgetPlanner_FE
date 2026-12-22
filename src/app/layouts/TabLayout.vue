@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import AppTopBar from '@/shared/components/layout/AppTopBar.vue'
 import BottomNav, { type NavItem } from '@/shared/components/layout/BottomNav.vue'
 import TripSwitcherSheet from '@/domains/trip/components/TripSwitcherSheet.vue'
+import PerformanceDetailSheet from '@/domains/performance/components/PerformanceDetailSheet.vue'
 import PlaceDetailSheet from '@/domains/place/components/PlaceDetailSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useNotificationStore } from '@/domains/notification/stores/notificationStore'
@@ -32,6 +33,7 @@ const activeKey = computed(() => String(route.name ?? 'home'))
 
 /* 바텀시트는 쿼리(?sheet=...)로 열어 뒤로가기로 닫히게 한다 */
 const sheet = computed(() => route.query.sheet as string | undefined)
+/** 관광지 시트는 관광지 ID, 공연 시트는 공연 ID */
 const sheetPlaceId = computed(() => route.query.id as string | undefined)
 function closeSheet() {
   if (window.history.state?.back) router.back()
@@ -84,6 +86,13 @@ watch(
     <PlaceDetailSheet
       v-else-if="sheet === 'place' && sheetPlaceId"
       :attraction-id="sheetPlaceId"
+      @close="closeSheet"
+      @record="router.replace({ path: '/record', query: { place: $event } })"
+    />
+    <PerformanceDetailSheet
+      v-else-if="sheet === 'performance' && sheetPlaceId"
+      :key="sheetPlaceId"
+      :performance-id="sheetPlaceId"
       @close="closeSheet"
       @record="router.replace({ path: '/record', query: { place: $event } })"
     />

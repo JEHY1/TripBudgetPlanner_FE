@@ -5,7 +5,8 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import BottomSheet from '@/shared/components/overlay/BottomSheet.vue'
 import ReportSummaryCard from './components/ReportSummaryCard.vue'
-import SegmentedTabs from './components/SegmentedTabs.vue'
+import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
+import SegmentedTabs from '@/shared/components/form/SegmentedTabs.vue'
 import CategoryChart from './components/CategoryChart.vue'
 import PlaceBarChart from './components/PlaceBarChart.vue'
 import DayBarChart from './components/DayBarChart.vue'
@@ -153,13 +154,14 @@ async function setCompleted(completed: boolean) {
           :key="v.id"
           type="button"
           class="visit-chip"
-          :disabled="!v.attractionId"
-          @click="v.attractionId && router.push({ query: { sheet: 'place', id: v.attractionId } })"
+          :disabled="!v.sheet"
+          @click="v.sheet && router.push({ query: v.sheet })"
         >
           <AppIcon name="check" :size="14" :stroke-width="2.6" color="#13786c" />{{ v.name }}<small>{{ v.date }}</small>
         </button>
       </div>
       <p v-if="charts.visited.value.length === 0" class="empty">방문 완료로 표시한 장소가 여기에 모여요.</p>
+      <PerformanceAttribution v-if="charts.hasPerformance.value" />
     </section>
 
     <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>

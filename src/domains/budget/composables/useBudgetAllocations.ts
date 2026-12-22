@@ -69,7 +69,7 @@ export function useBudgetAllocations() {
 
   const segments = computed(() =>
     [...placeRows.value, ...commonRows.value].flatMap((r) =>
-      r.plan !== null && r.plan > 0 ? [{ key: r.name, flex: r.plan, color: r.color }] : [],
+      r.plan !== null && r.plan > 0 ? [{ key: `${r.target.kind}:${r.target.id}`, flex: r.plan, color: r.color }] : [],
     ),
   )
 

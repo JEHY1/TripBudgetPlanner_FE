@@ -94,6 +94,7 @@ describe('비활성 관광지 404(D14)', () => {
     trips.current.places.push({
       id: 'tp-1',
       attractionId: 'gone-1',
+      performanceId: null,
       name: '저장 당시 이름',
       address: '저장 당시 주소',
       imageUrl: null,

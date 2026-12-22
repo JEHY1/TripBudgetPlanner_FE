@@ -25,6 +25,8 @@ export interface TripDto {
 export interface TripPlaceDto {
   id: string
   attractionId: string | null
+  /** 공연 기능 전의 서버와 저장된 멱등 응답에는 없다 */
+  performanceId?: string | null
   name: string
   address: string | null
   imageUrl: string | null
@@ -176,21 +178,29 @@ function placePath(tripId: string, placeId: string) {
   return `/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(placeId)}`
 }
 
-/** 장소 담기. 요청 본문은 `attractionId`만 보낸다. 이미 담긴/빠진 장소는 200으로 돌아온다. */
+/** 담을 것 하나. 관광지와 공연은 번호 체계가 달라 둘 중 하나만 보낸다. */
+export type TripPlaceTarget = { attractionId: string } | { performanceId: string }
+
+/**
+ * 장소 담기. 이미 담긴/빠진 장소는 200으로 돌아온다. `replayed`면 앞서 보낸 요청의 저장된 답이라
+ * 그 뒤 바뀐 내용은 들어 있지 않다.
+ */
 export async function addTripPlace(
   tripId: string,
-  attractionId: string,
+  target: TripPlaceTarget,
   idempotencyKey: string,
-): Promise<TripPlaceWriteResult<TripPlaceDto>> {
-  const { data, version } = await apiRequestWithMeta<TripPlaceDto>(
+  signal?: AbortSignal,
+): Promise<TripPlaceWriteResult<TripPlaceDto> & { replayed: boolean }> {
+  const { data, version, replayed } = await apiRequestWithMeta<TripPlaceDto>(
     `/trips/${encodeURIComponent(tripId)}/places`,
     {
       method: 'POST',
-      body: { attractionId },
+      body: target,
       headers: { 'Idempotency-Key': idempotencyKey },
+      signal,
     },
   )
-  return { place: data, tripVersion: version }
+  return { place: data, tripVersion: version, replayed }
 }
 
 export async function updateTripPlace(

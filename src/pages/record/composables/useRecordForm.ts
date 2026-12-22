@@ -83,7 +83,7 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
           ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}`
           : `쓴 돈 ${formatWon(p.spent)}`,
       img: p.attraction.image,
-      icon: 'pin' as IconName,
+      icon: (p.performanceId ? 'ticket' : 'pin') as IconName,
     })),
     ...COMMON_COST_ORDER.map((key) => ({
       key: `common:${key}`,
@@ -101,10 +101,11 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
   )
 
   const attractionIdOf = (placeId: string) => places.value.find((p) => p.id === placeId)?.attractionId ?? null
+  const performanceIdOf = (placeId: string) => places.value.find((p) => p.id === placeId)?.performanceId ?? null
 
   function selectTarget(t: RecordTarget) {
     target.value = t
-    categoryChoice.followTarget(t.kind === 'common' ? t : { kind: 'place', attractionId: attractionIdOf(t.id) })
+    categoryChoice.followTarget(t.kind === 'common' ? t : { kind: 'place', attractionId: attractionIdOf(t.id), performanceId: performanceIdOf(t.id) })
   }
   // 장소에서 바로 들어온 새 기록도 장소 종류에 맞춘다. 수정은 저장된 유형을 그대로 둔다.
   if (!isEdit && target.value) selectTarget(target.value)
@@ -299,6 +300,8 @@ export function useRecordForm(options: { expenseId?: string; placeId?: string })
     target,
     targetKey,
     targetOptions,
+    /** 담은 공연이 있으면 출처를 함께 표시한다 */
+    hasPerformance: computed(() => places.value.some((p) => p.performanceId)),
     selectedPlace,
     selectTarget,
     category,

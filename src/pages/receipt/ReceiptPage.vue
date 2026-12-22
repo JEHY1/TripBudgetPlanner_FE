@@ -7,6 +7,7 @@ import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
 import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
 import TargetOptionItem from '@/pages/record/components/TargetOptionItem.vue'
+import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
 import type { RecordTarget, TargetOption } from '@/pages/record/composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
@@ -365,7 +366,7 @@ const targetOptions = computed<TargetOption[]>(() => [
     name: p.name,
     sub: p.plannedCost !== null ? `예상 ${formatWon(p.plannedCost)} · 쓴 돈 ${formatWon(p.spent)}` : `쓴 돈 ${formatWon(p.spent)}`,
     img: p.imageUrl,
-    icon: 'pin' as const,
+    icon: p.performanceId ? ('ticket' as const) : ('pin' as const),
   })),
   ...COMMON_COST_ORDER.map((key) => ({
     key: `common:${key}`,
@@ -384,7 +385,13 @@ function attractionIdOf(placeId: string) {
 
 function selectTarget(next: RecordTarget) {
   target.value = next
-  categoryChoice.followTarget(next.kind === 'common' ? next : { kind: 'place', attractionId: attractionIdOf(next.id) })
+  if (next.kind === 'common') return categoryChoice.followTarget(next)
+  const place = places.value.find((item) => item.id === next.id)
+  categoryChoice.followTarget({
+    kind: 'place',
+    attractionId: place?.attractionId ?? null,
+    performanceId: place?.performanceId ?? null,
+  })
 }
 
 const amount = computed(() => {
@@ -666,6 +673,7 @@ const closedText = computed(() => {
           />
           <!-- 저장 장소의 관광 이미지(D15)를 보여 줄 때 출처를 함께 표시한다. -->
           <TourApiAttribution v-if="targetOptions.some((t) => t.img)" class="attribution" />
+          <PerformanceAttribution v-if="places.some((p) => p.performanceId)" class="attribution" />
         </div>
 
         <div class="group" :class="{ invalid: errorField === 'category' }" data-field="category">

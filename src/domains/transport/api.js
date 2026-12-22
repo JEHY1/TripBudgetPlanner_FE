@@ -42,14 +42,15 @@ const get = (path, signal) =>
   limitRequest(TRANSPORT_LIMIT_MS, (limited) => apiRequest(path, { signal: limited }), signal)
 
 /**
- * 교통수단마다 조회할 수 있는지와 공식 예매처 링크
+ * 교통수단마다 조회할 수 있는지와 공식 예매처 링크, 공연을 찾을 수 있는지.
+ * 공연 기능이 없는 서버의 응답에는 `performance`가 없어 꺼진 것으로 본다.
  * @param {AbortSignal} signal
- * @returns {Promise<PriceSource[]>}
+ * @returns {Promise<{ transport: PriceSource[], performanceAvailable: boolean }>}
  */
 export async function getPriceSources(signal) {
   const response = await get('/price-sources', signal)
   assertResponse(Array.isArray(response?.transport))
-  return response.transport
+  const transport = response.transport
     .filter((/** @type {any} */ source) => TRANSPORT_MODES.includes(source?.mode))
     .map((/** @type {any} */ source) => ({
       ...source,
@@ -57,6 +58,7 @@ export async function getPriceSources(signal) {
         (/** @type {any} */ link) => isText(link?.name) && isText(link.url) && link.url.startsWith('https://'),
       ),
     }))
+  return { transport, performanceAvailable: response.performance?.status === 'AVAILABLE' }
 }
 
 /**

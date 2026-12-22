@@ -58,7 +58,7 @@ describe('예산에 더하기', () => {
     confirm.click()
     await settle()
     expect(server.sent).toEqual([
-      { body: { items: [{ mode: 'TRAIN', source: 'STANDARD_FARE', amount: 54_400 }] }, key: expect.any(String), version: '"1"' },
+      { call: addPath, body: { items: [{ mode: 'TRAIN', source: 'STANDARD_FARE', amount: 54_400 }] }, key: expect.any(String), version: '"1"' },
     ])
     expect(useTripStore().current.budget.commonCosts[0].plannedCost).toBe(104_400)
     expect(useTripStore().trip.version).toBe(2)

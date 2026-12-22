@@ -2,6 +2,8 @@
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import PlaceThumb from '@/domains/place/components/PlaceThumb.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
+import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
+import { placeSheetQuery } from '@/domains/place/placeSheet'
 import type { SavedPlaceView } from '@/domains/place/composables/useSavedPlaces'
 import { formatMonthDay } from '@/shared/utils/date'
 import { formatNumber, toPercentWidth } from '@/shared/utils/format'
@@ -9,9 +11,15 @@ import { formatNumber, toPercentWidth } from '@/shared/utils/format'
 defineProps<{ places: SavedPlaceView[]; completed: boolean; canMarkVisited: boolean }>()
 const emit = defineEmits<{
   more: []
-  detail: [attractionId: string]
+  /** 상세 시트를 여는 주소의 쿼리 */
+  detail: [query: { sheet: string; id: string }]
   toggleVisit: [tripPlaceId: string]
 }>()
+
+function openDetail(place: SavedPlaceView) {
+  const query = placeSheetQuery(place)
+  if (query) emit('detail', query)
+}
 
 function amountsOf(p: SavedPlaceView) {
   return p.plannedCost !== null
@@ -37,10 +45,10 @@ function amountsOf(p: SavedPlaceView) {
             type="button"
             class="thumb-btn"
             aria-label="상세보기"
-            :disabled="!p.attractionId"
-            @click="p.attractionId && emit('detail', p.attractionId)"
+            :disabled="!placeSheetQuery(p)"
+            @click="openDetail(p)"
           >
-            <PlaceThumb :src="p.attraction.image" :alt="p.attraction.name" :icon-size="26" />
+            <PlaceThumb :src="p.attraction.image" :alt="p.attraction.name" :icon-size="26" :icon="p.performanceId ? 'ticket' : 'pin'" />
           </button>
         </div>
         <div class="info">
@@ -74,7 +82,8 @@ function amountsOf(p: SavedPlaceView) {
         <AppIcon name="plus" :size="22" :stroke-width="1.8" />장소 담기
       </button>
     </div>
-    <TourApiAttribution v-if="places.length" class="attribution" />
+    <TourApiAttribution v-if="places.some((p) => !p.performanceId)" class="attribution" />
+    <PerformanceAttribution v-if="places.some((p) => p.performanceId)" class="attribution" />
   </section>
 </template>
 

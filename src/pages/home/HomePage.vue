@@ -23,7 +23,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { key: 'record', label: '소비 기록', icon: 'plus', primary: true },
   { key: 'explore', label: '장소 담기', icon: 'compass' },
   { key: 'budget', label: '예산 관리', icon: 'wallet' },
-  { key: 'costs', label: '교통 비교', icon: 'bus' },
+  { key: 'costs', label: '비용 찾기', icon: 'ticket' },
   { key: 'report', label: '중간 점검', icon: 'flag' },
 ]
 
@@ -105,7 +105,7 @@ async function toggleVisited(placeId: string) {
       :completed="trip.status === 'COMPLETED'"
       :can-mark-visited="canMarkVisited"
       @more="router.push('/explore')"
-      @detail="router.push({ query: { sheet: 'place', id: $event } })"
+      @detail="router.push({ query: $event })"
       @toggle-visit="toggleVisited"
     />
 

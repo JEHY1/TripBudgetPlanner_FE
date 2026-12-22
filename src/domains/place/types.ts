@@ -14,11 +14,14 @@ export interface Attraction {
   address: string | null
 }
 
-/** 여행에 담은 장소 (`TripPlace` 스냅샷) */
+/** 여행에 담은 장소 (`TripPlace` 스냅샷). 관광지와 공연 중 하나다. */
 export interface SavedPlace {
   /** tripPlaceId */
   id: string
+  /** 관광지일 때만 있다. 공연과 번호가 겹칠 수 있어 다른 ID로 대신하지 않는다. */
   attractionId: string | null
+  /** 공연일 때만 있다. 공연 기능 전의 응답에는 없으므로 null로 바꿔 둔다. */
+  performanceId: string | null
   name: string
   address: string | null
   imageUrl: string | null

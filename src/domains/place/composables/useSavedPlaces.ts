@@ -5,8 +5,11 @@ import type { Attraction, SavedPlace } from '../types'
 import { isOverBudget } from '@/domains/budget/overBudget'
 import { visitReferenceDate, visitStateOf, type VisitState } from '../visit'
 
+/** 담을 때의 이름과 사진. 공연처럼 관광지가 아니면 `id`가 null이다. */
+export type SavedAttraction = Omit<Attraction, 'id'> & { id: string | null }
+
 export interface SavedPlaceView extends SavedPlace {
-  attraction: Attraction
+  attraction: SavedAttraction
   spent: number
   /** 예상 비용 대비 사용 비율 */
   ratio: number
@@ -16,9 +19,10 @@ export interface SavedPlaceView extends SavedPlace {
 }
 
 /** 담은 장소는 저장 시점 스냅샷(name/address/imageUrl)으로 표시한다. */
-function attractionFromSnapshot(place: SavedPlace, regionId: string | null, region: string | null): Attraction {
+function attractionFromSnapshot(place: SavedPlace, regionId: string | null, region: string | null): SavedAttraction {
   return {
-    id: place.attractionId ?? place.id,
+    // 공연과 장소의 번호는 관광지 번호와 겹칠 수 있어 대신 쓰지 않는다.
+    id: place.attractionId,
     regionId,
     region,
     typeId: null,
@@ -30,7 +34,7 @@ function attractionFromSnapshot(place: SavedPlace, regionId: string | null, regi
   }
 }
 
-/** 담은 장소 + 관광지 정보 + 장소별 소비 합계 */
+/** 담은 장소(관광지와 공연) + 저장한 이름과 사진 + 장소별 소비 합계 */
 export function useSavedPlaces() {
   const { current } = storeToRefs(useTripStore())
 

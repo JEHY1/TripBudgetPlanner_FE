@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { TRANSPORT_MODES } from '../labels'
-import { diffDays, parseISODate, toISODate, todaySeoulISO } from '@/shared/utils/date'
+import { addDays, diffDays, todaySeoulISO } from '@/shared/utils/date'
 
 /** 서버가 조회해 주는 가장 먼 날(오늘부터 365일) */
 const MAX_DAYS_AHEAD = 365
@@ -13,13 +13,6 @@ export const MAX_PEOPLE = 20
  * @typedef {import('../fares').FarePick} FarePick
  * @typedef {{ origin: TransportNode | null, destination: TransportNode | null }} Route
  */
-
-/** @param {string} iso @param {number} days */
-function addDays(iso, days) {
-  const date = parseISODate(iso)
-  date.setDate(date.getDate() + days)
-  return toISODate(date)
-}
 
 /**
  * 처음 고르는 날짜. 여행 날짜를 쓰되 지난 날은 조회할 수 없어 오늘부터로 바꾼다.

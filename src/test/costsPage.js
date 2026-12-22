@@ -16,8 +16,10 @@ export const server = {
   budget: null,
   /** @type {any} */
   trip: null,
-  /** @type {any[]} 보낸 더하기 요청 */
+  /** @type {any[]} 본문이 있는 요청(더하기, 담기, 예상 비용) */
   sent: [],
+  /** @type {any} 지금 화면의 라우터 */
+  router: null,
   /** @type {any[]} 보낸 운임 조회의 조건 */
   fareCalls: [],
 }
@@ -69,9 +71,9 @@ export function setUpCostsPage() {
         const path = pathname.replace('/api/v1', '')
         const call = `${init.method} ${path}`
         if (path === '/transport-fares') server.fareCalls.push(Object.fromEntries(searchParams))
-        if (init.method === 'POST') {
+        if (init.body) {
           const headers = new Headers(init.headers)
-          const request = { body: JSON.parse(init.body), key: headers.get('Idempotency-Key'), version: headers.get('If-Match') }
+          const request = { call, body: JSON.parse(init.body), key: headers.get('Idempotency-Key'), version: headers.get('If-Match') }
           server.sent.push(request)
           return server.routes[call](request)
         }
@@ -96,7 +98,8 @@ export function setUpCostsPage() {
 }
 
 export async function open() {
-  page = await mountPages(createTestRouter({ costs: CostsPage }), '/costs')
+  server.router = createTestRouter({ costs: CostsPage })
+  page = await mountPages(server.router, '/costs')
 }
 /** 화면을 떠난다. */
 export const leave = () => page.unmount()

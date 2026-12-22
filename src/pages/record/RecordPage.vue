@@ -11,6 +11,7 @@ import ConfirmSheet from '@/shared/components/overlay/ConfirmSheet.vue'
 import LeaveConfirmSheet from '@/shared/components/overlay/LeaveConfirmSheet.vue'
 import TargetOptionItem from './components/TargetOptionItem.vue'
 import TourApiAttribution from '@/domains/place/components/TourApiAttribution.vue'
+import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
 import { useRecordForm, type RecordDraft } from './composables/useRecordForm'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { CATEGORY_ORDER, EXPENSE_CATEGORIES } from '@/domains/expense/constants'
@@ -209,6 +210,7 @@ async function deleteExpense() {
           />
           <!-- 저장 장소의 관광 이미지(D15)를 보여 줄 때 출처를 함께 표시한다. -->
           <TourApiAttribution v-if="form.targetOptions.value.some((t) => t.img)" class="attribution" />
+          <PerformanceAttribution v-if="form.hasPerformance.value" class="attribution" />
         </div>
 
         <div class="group" :class="{ invalid: form.errorField.value === 'category' }" data-field="category">

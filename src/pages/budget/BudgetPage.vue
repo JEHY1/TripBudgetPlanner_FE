@@ -6,6 +6,7 @@ import FullScreenLayout from '@/app/layouts/FullScreenLayout.vue'
 import SubPageHeader from '@/shared/components/layout/SubPageHeader.vue'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import AllocationList from './components/AllocationList.vue'
+import PerformanceAttribution from '@/domains/performance/components/PerformanceAttribution.vue'
 import AmountEditSheet from '@/domains/budget/components/AmountEditSheet.vue'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
@@ -76,10 +77,15 @@ const sheet = computed(() => {
   }
   return {
     title: `${e.row.name} 예상 비용`,
-    subtitle: `지금까지 ${formatWon(e.row.spent)} 썼어요 · 0원은 미정`,
+    subtitle: `지금까지 ${formatWon(e.row.spent)} 썼어요 · ${keepsZero(e.row) ? '지금은 0원(무료)이에요' : '0원은 미정'}`,
     initial: e.row.plan ?? 0,
   }
 })
+
+/** 무료로 확인해 0원으로 저장한 장소는 그대로 저장해도 미정으로 바꾸지 않는다. */
+function keepsZero(row: AllocRow) {
+  return row.target.kind === 'place' && row.plan === 0
+}
 
 function commonPlans(): Record<CommonCostKey, number | null> {
   const rows = summary.value?.commonCosts ?? []
@@ -87,7 +93,7 @@ function commonPlans(): Record<CommonCostKey, number | null> {
   return { transport: planOf('transport'), lodging: planOf('lodging'), etc: planOf('etc') }
 }
 
-/** 0원은 "미정"(null)으로 저장한다. 계약상 null은 0과 다른 '정하지 않음'이다. */
+/** 0원은 "미정"(null)으로 저장한다(이미 0원으로 저장한 장소는 빼고). 계약상 null은 0과 다른 '정하지 않음'이다. */
 async function save(amount: number) {
   const e = editing.value
   const base = summary.value
@@ -98,7 +104,7 @@ async function save(amount: number) {
     if (e.kind === 'total') {
       await tripStore.saveBudget({ budget: value, commonCosts: commonPlans() })
     } else if (e.row.target.kind === 'place') {
-      await tripStore.setPlaceBudget(e.row.target.id, value)
+      await tripStore.setPlaceBudget(e.row.target.id, amount === 0 && keepsZero(e.row) ? 0 : value)
     } else {
       await tripStore.saveBudget({
         budget: base.budget,
@@ -186,6 +192,7 @@ async function reopenTrip() {
         @select="openEdit({ kind: 'row', row: $event })"
       />
 
+      <PerformanceAttribution v-if="current.places.some((place) => place.performanceId)" class="attribution" />
       <p class="footnote">
         항목을 누르면 바로 저장돼요. 전체 예산과 배정 합계가 달라도 괜찮아요. 장소별 예상 비용은 실제 이용요금과 별개인
         나의 계획이에요.
@@ -300,6 +307,9 @@ async function reopenTrip() {
 }
 .total-foot .warn b {
   color: var(--color-warn);
+}
+.attribution {
+  padding: 0 4px;
 }
 .footnote {
   font-size: 12px;

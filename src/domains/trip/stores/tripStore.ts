@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { ApiError } from '@/shared/api/client'
+import { ApiError, limitRequest } from '@/shared/api/client'
 import type { SavedPlace } from '@/domains/place/types'
 import { visitStateOf } from '@/domains/place/visit'
 import type { Expense } from '@/domains/expense/types'
@@ -126,6 +126,9 @@ const EMPTY_WORKSPACE: TripWorkspace = {
   budgetError: null,
 }
 
+/** 공연 담기의 답을 기다리는 시간. 넘으면 결과를 모르는 것으로 보고 같은 키로 다시 보낸다. */
+const ADD_PERFORMANCE_LIMIT_MS = 20_000
+
 const LOCAL_KEY_PREFIX = 'enjoytrip:trip-data:v2:'
 const LEGACY_LOCAL_KEY_PREFIX = 'enjoytrip:trip-data:v1:'
 
@@ -167,6 +170,8 @@ function readLocalData(userId: string): LocalTripData | null {
     for (const [tripId, extra] of Object.entries(data.extras ?? {})) {
       extra.removedPlaces = (extra.removedPlaces ?? []).map((place, index) => ({
         ...place,
+        attractionId: place.attractionId ?? null,
+        performanceId: place.performanceId ?? null,
         plannedCost: place.plannedCost ?? null,
         sortOrder: Number.isSafeInteger(place.sortOrder) ? place.sortOrder : index,
       }))
@@ -365,7 +370,8 @@ export const useTripStore = defineStore('trip', () => {
   const trip = computed(() => current.value.trip)
   const trips = computed(() => workspaces.value.map((workspace) => workspace.trip))
   /** 대표 이미지(D3): 첫 저장 장소(`sortOrder ASC, id ASC`)의 imageUrl, 없으면 null(기본 이미지) */
-  const heroImageUrl = computed(() => current.value.places[0]?.imageUrl ?? null)
+  /** 여행 대표 이미지. 공연처럼 사진이 없는 장소는 건너뛴다. */
+  const heroImageUrl = computed(() => current.value.places.find((place) => place.imageUrl)?.imageUrl ?? null)
 
   function toTrip(dto: TripDto): Trip {
     if (
@@ -403,7 +409,8 @@ export const useTripStore = defineStore('trip', () => {
     if (
       typeof dto.id !== 'string' ||
       typeof dto.name !== 'string' ||
-      (dto.attractionId !== null && typeof dto.attractionId !== 'string') ||
+      (dto.attractionId != null && typeof dto.attractionId !== 'string') ||
+      (dto.performanceId != null && typeof dto.performanceId !== 'string') ||
       (dto.address !== null && typeof dto.address !== 'string') ||
       (dto.imageUrl !== null && typeof dto.imageUrl !== 'string') ||
       (dto.plannedCost !== null && (!Number.isSafeInteger(dto.plannedCost) || dto.plannedCost < 0)) ||
@@ -415,7 +422,8 @@ export const useTripStore = defineStore('trip', () => {
     }
     return {
       id: dto.id,
-      attractionId: dto.attractionId,
+      attractionId: dto.attractionId ?? null,
+      performanceId: dto.performanceId ?? null,
       name: dto.name,
       address: dto.address,
       imageUrl: dto.imageUrl,
@@ -882,26 +890,45 @@ export const useTripStore = defineStore('trip', () => {
   }
 
   function upsertPlace(place: SavedPlace) {
-    const others = current.value.places.filter(
-      (item) => item.id !== place.id && (!place.attractionId || item.attractionId !== place.attractionId),
-    )
+    const isOther = (item: SavedPlace) =>
+      item.id !== place.id &&
+      (!place.attractionId || item.attractionId !== place.attractionId) &&
+      (!place.performanceId || item.performanceId !== place.performanceId)
+    const others = current.value.places.filter(isOther)
     current.value.places = [...others, place].sort(comparePlaces)
-    current.value.removedPlaces = current.value.removedPlaces.filter(
-      (item) => item.id !== place.id && (!place.attractionId || item.attractionId !== place.attractionId),
-    )
+    current.value.removedPlaces = current.value.removedPlaces.filter(isOther)
   }
 
   /**
-   * 장소 담기. 서버에는 `attractionId`만 보내고(Idempotency-Key 필수),
+   * 관광지 담기. 서버에는 `attractionId`만 보내고(Idempotency-Key 필수),
    * 예상 비용은 담은 뒤 장소 예산 API로 따로 저장한다.
    */
-  async function addPlace(attractionId: string, idempotencyKey: string, plannedCost: number | null = null) {
+  function addPlace(attractionId: string, idempotencyKey: string, plannedCost: number | null = null) {
+    return addTarget(
+      (tripId) => addTripPlaceRequest(tripId, { attractionId }, idempotencyKey),
+      plannedCost,
+    )
+  }
+
+  /** 공연 담기. 예상 비용은 사용자가 확인한 뒤 `setPlaceBudget`으로 따로 저장한다. */
+  function addPerformance(performanceId: string, idempotencyKey: string) {
+    return addTarget((tripId) =>
+      limitRequest(ADD_PERFORMANCE_LIMIT_MS, (signal) =>
+        addTripPlaceRequest(tripId, { performanceId }, idempotencyKey, signal),
+      ),
+    )
+  }
+
+  async function addTarget(
+    send: (tripId: string) => ReturnType<typeof addTripPlaceRequest>,
+    plannedCost: number | null = null,
+  ) {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
     const requestOwner = ownerId
     if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
     const tripId = trip.value.id
     try {
-      const added = await addTripPlaceRequest(tripId, attractionId, idempotencyKey)
+      const added = await send(tripId)
       assertOwner(requestOwner)
       let place = toSavedPlace(added.place)
       if (currentId.value === tripId) upsertPlace(place)
@@ -915,7 +942,9 @@ export const useTripStore = defineStore('trip', () => {
         if (currentId.value === tripId) upsertPlace(place)
         await applyTripVersion(tripId, budgeted.tripVersion)
       }
-      if (currentId.value === tripId) refreshBudgetQuietly()
+      // 앞서 처리된 요청의 저장된 답이면 그 뒤 빠졌거나 바뀌었을 수 있어 다시 읽는다.
+      if (added.replayed && currentId.value === tripId) await refreshCurrent().catch(() => undefined)
+      else if (currentId.value === tripId) refreshBudgetQuietly()
       return place
     } catch (error) {
       await recoverFromWriteError(error, requestOwner)
@@ -1056,8 +1085,11 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
-  /** 장소 예상 비용 저장(`PUT /places/{id}/budget`). `null`은 미정 */
-  async function setPlaceBudget(placeId: string, plannedCost: number | null) {
+  /**
+   * 장소 예상 비용 저장(`PUT /places/{id}/budget`). `null`은 미정이고 0은 무료다.
+   * 전후 금액을 확인받았으면 `version`에 그때 본 예산의 버전을 준다.
+   */
+  async function setPlaceBudget(placeId: string, plannedCost: number | null, version = trip.value.version) {
     if (isTripCompleted(trip.value)) throw new ApiError(409, 'TRIP_COMPLETED')
     const requestOwner = ownerId
     if (!requestOwner) throw new Error('AUTHENTICATED_USER_REQUIRED')
@@ -1065,7 +1097,7 @@ export const useTripStore = defineStore('trip', () => {
     if (!place) throw new ApiError(404, 'RESOURCE_NOT_FOUND')
     const tripId = trip.value.id
     try {
-      const updated = await updateTripPlaceBudgetRequest(tripId, place.id, trip.value.version, plannedCost)
+      const updated = await updateTripPlaceBudgetRequest(tripId, place.id, version, plannedCost)
       assertOwner(requestOwner)
       if (currentId.value === tripId) upsertPlace(toSavedPlace(updated.place))
       await applyTripVersion(tripId, updated.tripVersion)
@@ -1374,6 +1406,7 @@ export const useTripStore = defineStore('trip', () => {
     deleteTrip,
     setTripCompleted,
     addPlace,
+    addPerformance,
     removePlace,
     setVisited,
     toggleVisited,
