@@ -6,6 +6,9 @@ import { apiRequest, limitRequest } from '@/shared/api/client'
  */
 export const CHAT_ANSWER_LIMIT_MS = 90_000
 
+/** "여행 없음" 대화를 뜻하는 `tripId` 조회 값 */
+const NO_TRIP = 'none'
+
 /** @param {unknown} valid */
 function assertResponse(valid) {
   if (!valid) throw new Error('INVALID_API_RESPONSE')
@@ -46,6 +49,8 @@ export async function getChatStatus(signal) {
 
 /**
  * 질문 하나를 보낸다. 같은 키에는 처음 보낸 본문만 다시 보내야 한다.
+ * `conversationId`가 null이어도 그 여행의 대화가 이미 있으면 서버가 그 대화에 잇는다.
+ * 대화와 `tripId`의 여행이 다르면 409 `CHAT_TRIP_MISMATCH`.
  * @param {{ conversationId: string | null, tripId: string | null, message: string }} body
  * @param {string} idempotencyKey
  * @param {AbortSignal} signal 로그아웃 등으로 세션이 끝나면 끊는다
@@ -67,14 +72,19 @@ export async function sendChatMessage(body, idempotencyKey, signal) {
 }
 
 /**
- * 지난 대화 한 페이지(최근 대화부터)
- * @param {string | null} cursor
+ * 한 여행의 대화. 여행마다 하나뿐이고, 아직 없으면 null이다.
+ * 없거나 삭제된 여행이면 404(`errors[0].field`가 `tripId`)로 실패한다.
+ * @param {string | null} tripId null이면 "여행 없음" 대화
  * @param {AbortSignal} signal
  */
-export async function listChatConversations(cursor, signal) {
-  const page = await apiRequest(`/chat/conversations${pageQuery(cursor)}`, { signal })
+export async function getTripConversation(tripId, signal) {
+  const page = await apiRequest(`/chat/conversations?tripId=${encodeURIComponent(tripId ?? NO_TRIP)}`, { signal })
   assertResponse(Array.isArray(page?.items))
-  return { items: page.items, nextCursor: page.nextCursor ?? null }
+  // 여행 조건을 모르는 옛 서버는 모든 대화를 준다. 그 안의 null은 삭제된 여행의 대화일 수도 있어 골라 쓰지 않는다.
+  if (page.items.length !== 1) return null
+  const [conversation] = page.items
+  assertResponse(isText(conversation?.id))
+  return String(conversation.tripId ?? NO_TRIP) === String(tripId ?? NO_TRIP) ? conversation : null
 }
 
 /**
@@ -95,9 +105,4 @@ export async function listChatMessages(id, cursor, signal) {
  */
 export function deleteChatConversation(id, signal) {
   return apiRequest(conversationPath(id), { method: 'DELETE', signal })
-}
-
-/** @param {AbortSignal} signal */
-export function deleteAllChatConversations(signal) {
-  return apiRequest('/chat/conversations', { method: 'DELETE', signal })
 }

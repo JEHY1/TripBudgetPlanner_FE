@@ -25,7 +25,7 @@ const emit = defineEmits(['close'])
       </li>
       <li>
         <b>대화는 {{ retentionDays }}일 동안 보관해요</b>
-        <p>마지막 메시지 뒤 {{ retentionDays }}일이 지나면 지워지고, 지난 대화에서 언제든 직접 지울 수 있어요.</p>
+        <p>마지막 메시지 뒤 {{ retentionDays }}일이 지나면 지워지고, 화면 위 휴지통 버튼으로 언제든 지울 수 있어요. 여행을 삭제하면 그 여행의 대화도 함께 지워져요.</p>
       </li>
     </ul>
     <template #footer>

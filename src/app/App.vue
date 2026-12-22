@@ -5,17 +5,19 @@ import DeviceFrame from '@/app/layouts/DeviceFrame.vue'
 import AppToast from '@/shared/components/feedback/AppToast.vue'
 import { useAuthStore } from '@/domains/auth/stores/authStore'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
+import { useAnswerToast } from '@/domains/chat/composables/useAnswerToast'
 import { pageKeyOf } from '@/shared/composables/useStepRoute'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const trips = useTripStore()
+useAnswerToast()
 
 const showTripGate = computed(
   () =>
     auth.isAuthenticated &&
-    !['login', 'register', 'new-trip', 'account', 'chat', 'chat-history'].includes(String(route.name)) &&
+    !['login', 'register', 'new-trip', 'account', 'chat'].includes(String(route.name)) &&
     (trips.loading || !!trips.loadError),
 )
 

@@ -1,25 +1,17 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError } from '@/shared/api/client'
 import { isUncertainResult, newIdempotencyKey } from '@/shared/api/idempotency'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { isTripCompleted } from '@/domains/trip/types'
-import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
 import {
   ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE,
   ATTRACTION_UNAVAILABLE_MESSAGE,
   classifyAddPlaceNotFound,
   placeErrorText,
 } from '@/domains/place/unavailable'
-import {
-  deleteAllChatConversations,
-  deleteChatConversation,
-  getChatStatus,
-  listChatConversations,
-  listChatMessages,
-  sendChatMessage,
-} from '../api'
-import { chatLoadErrorText, missingTarget, questionErrorText, questionOutcome } from '../errors'
+import { deleteChatConversation, getChatStatus, getTripConversation, listChatMessages, sendChatMessage } from '../api'
+import { chatLoadErrorText, isTripMismatch, missingTarget, questionErrorText, questionOutcome } from '../errors'
 import {
   clearPendingQuestion,
   keepPendingQuestionOnlyFor,
@@ -36,6 +28,9 @@ export const AUTO_RESUME_LIMIT_MS = 10 * 60_000
 
 const TRIP_GONE_MESSAGE = '고른 여행이 지워졌어요. 담을 여행을 다시 골라 주세요.'
 
+/** 갱신할 때 보여 주던 메시지와 이어질 때까지 더 받는 페이지 수. 넘으면 최근 것부터 다시 보여 준다. */
+const REFRESH_EXTRA_PAGES = 5
+
 /** @param {string} userId */
 const guideKey = (userId) => `enjoytrip:chat-guide:v1:${encodeURIComponent(userId)}`
 
@@ -46,23 +41,30 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const isNotFound = (error) => error instanceof ApiError && error.status === 404
 
 /**
- * 화면에 열린 대화. `draftId`는 아직 서버에 없는 새 대화를 서로 구분한다.
- * @param {any} conversation
- * @param {number} draftId
+ * 여행별 상태를 나누는 키. "여행 없음"도 하나의 묶음이다.
+ * @param {string | null} tripId
  */
-function createThread(conversation, draftId) {
+const keyOf = (tripId) => tripId ?? ''
+
+/** 한 여행(또는 "여행 없음")의 대화. 서버에도 여행마다 하나뿐이다. */
+function createThread() {
   return {
-    conversation,
-    draftId,
+    /** 아직 묻지 않았으면 null */
+    conversation: /** @type {any} */ (null),
     /** 시간순 질문·답 */
     messages: /** @type {any[]} */ ([]),
     nextCursor: /** @type {string | null} */ (null),
+    /** 서버의 대화를 확인했는지. 거짓이면 빈 대화인지 아직 모른다. */
+    loaded: false,
+    /** 불러오는 중. `loaded`면 보여 주던 대화를 뒤에서 갱신하는 중이다. */
     loading: false,
     loadingOlder: false,
     error: /** @type {string | null} */ (null),
     olderError: /** @type {string | null} */ (null),
-    /** 지워졌거나 보관 기간이 지난 대화 */
-    gone: false,
+    /** 뒤에서 갱신하지 못했다. 보여 주던 대화는 그대로 쓸 수 있다. */
+    refreshError: /** @type {string | null} */ (null),
+    /** 이 화면에서 받아 붙인 답의 수. 불러오는 사이 답이 왔는지 가린다. */
+    answers: 0,
   }
 }
 
@@ -77,26 +79,25 @@ function joinById(older, newer) {
 }
 
 /**
- * 끝나지 않았거나 실패한 질문. 서버도 한 사람의 질문을 한 번에 하나만 받는다.
+ * 끝나지 않았거나 실패한 질문. 여행마다 하나씩 남고, 서버가 한 사람의 질문을 한 번에 하나만 받으므로
+ * 답을 기다리는 것은 모든 여행을 통틀어 하나다.
  * - `uncertain`: 앞선 전송을 서버가 처리했을 수 있다. 참인 동안은 키와 본문을 바꾸지 않는다
  * - `retryBlocked`: 혼잡해서 잠시 다시 보낼 수 없다
  * - `deleted`: 답하는 동안 대화를 지워서 끝났다. 사용자가 한 일이므로 오류처럼 보이지 않게 한다
  * @typedef {{
- *   runId: number, key: string, body: import('../pendingQuestion').QuestionBody, sentAt: number, draftId: number,
+ *   runId: number, key: string, body: import('../pendingQuestion').QuestionBody, sentAt: number,
  *   phase: 'waiting' | 'failed', resending: boolean, uncertain: boolean, errorText: string | null,
  *   retryBlocked: boolean, deleted: boolean,
  * }} PendingQuestion
  */
 
-/** 여행 도우미 챗봇(계약 D42). 화면을 떠나도 기다리던 질문이 이어지도록 상태를 여기에 둔다. */
+/** 여행 도우미 챗봇(계약 D42). 대화는 여행마다 하나다. 화면을 떠나도 기다리던 질문이 이어지도록 상태를 여기에 둔다. */
 export const useChatStore = defineStore('chat', () => {
   const tripStore = useTripStore()
-  const { savedIds } = useSavedPlaces()
 
   let ownerId = /** @type {string | null} */ (null)
   /** 세션이 끝나면 이 사용자의 요청을 모두 끊는다. 끊긴 요청은 토큰 갱신 뒤에도 다시 보내지 않는다. */
   let session = new AbortController()
-  let lastDraftId = 0
   let lastRunId = 0
 
   /* ---------- 사용 가능 여부와 남은 횟수 ---------- */
@@ -135,207 +136,315 @@ export const useChatStore = defineStore('chat', () => {
     status.value = { ...status.value, usage }
   }
 
-  /* ---------- 기준 여행 ---------- */
+  /* ---------- 보고 있는 여행 ---------- */
 
-  /** 사용자가 "여행 없이"를 골랐는지 */
+  /** 사용자가 "여행 없이"를 골랐는지. 챗봇을 새로 열면 앱의 현재 여행으로 돌아간다. */
   const withoutTrip = ref(false)
   const selectedTrip = computed(() => (withoutTrip.value || !tripStore.trip.id ? null : tripStore.trip))
+  const selectedId = computed(() => selectedTrip.value?.id ?? null)
+  /** 여행 목록을 받지 못해 어느 여행의 대화를 열지 모른다. "여행 없음"으로 잘못 묻지 않게 막는다. */
+  const tripsUnknown = computed(() => !withoutTrip.value && !tripStore.trips.length && !!tripStore.loadError)
+  let lastChoice = 0
 
   /**
-   * 질문과 담기의 기준 여행을 바꾼다. null이면 여행 없이 묻는다.
+   * 앱의 현재 여행을 바꾼다. 다른 곳에서 지운 여행이면 목록에서도 뺀다.
+   * @param {string} tripId
+   */
+  async function selectAppTrip(tripId) {
+    // 앞서 고른 여행을 불러오는 중이면, 이미 현재 여행이라도 다시 골라야 늦은 선택이 덮지 않는다.
+    if (tripId === tripStore.currentId && !tripStore.selectionLoading) return
+    try {
+      await tripStore.selectTrip(tripId)
+    } catch (error) {
+      if (isNotFound(error)) await tripStore.refreshTripList().catch(() => undefined)
+      throw error
+    }
+  }
+
+  /**
+   * 다른 여행의 대화로 옮긴다. null이면 "여행 없음" 대화다.
    * @param {string | null} tripId
    */
   async function chooseTrip(tripId) {
-    if (tripId !== null && tripId !== tripStore.currentId) {
-      try {
-        await tripStore.selectTrip(tripId)
-      } catch (error) {
-        // 다른 곳에서 지운 여행이면 목록에서도 뺀다.
-        if (isNotFound(error)) await tripStore.refreshTripList().catch(() => undefined)
-        throw error
-      }
-    }
-    withoutTrip.value = tripId === null
-  }
-
-  /* ---------- 열린 대화 ---------- */
-
-  const thread = ref(createThread(null, 0))
-
-  function newConversation() {
-    thread.value = createThread(null, ++lastDraftId)
+    const choice = ++lastChoice
+    if (tripId !== null) await selectAppTrip(tripId)
+    // 불러오는 사이 다른 것을 골랐으면 나중에 고른 것을 따른다.
+    if (choice === lastChoice) withoutTrip.value = tripId === null
   }
 
   /**
-   * 대화를 열고 최근 질문·답을 불러온다.
-   * @param {any} conversation
+   * 안내에 쓸 대화 이름
+   * @param {string | null} tripId
    */
-  async function openConversation(conversation) {
-    if (thread.value.conversation?.id === conversation.id && !thread.value.error) return
-    thread.value = createThread(conversation, 0)
-    await loadMessages()
+  function threadName(tripId) {
+    if (tripId === null) return '여행 없음'
+    return tripStore.trips.find((trip) => trip.id === tripId)?.name ?? '다른 여행'
   }
 
-  async function loadMessages() {
+  /* ---------- 여행별 대화 ---------- */
+
+  const threads = ref(/** @type {Record<string, ReturnType<typeof createThread>>} */ ({}))
+  const blankThread = createThread()
+  /** 보고 있는 대화를 뒤에서 갱신한 횟수. 화면이 스크롤 위치를 지키는 데 쓴다. */
+  const refreshCount = ref(0)
+  /** 보고 있는 여행의 대화 */
+  const thread = computed(() => threads.value[keyOf(selectedId.value)] ?? blankThread)
+
+  /**
+   * 그 여행의 대화를 새 상태로 바꾼다. 바뀌기 전 대화의 늦은 응답은 버려진다.
+   * @param {string | null} tripId
+   * @param {boolean} [loaded] 서버에 대화가 없다고 이미 아는지
+   */
+  function resetThread(tripId, loaded = false) {
+    threads.value[keyOf(tripId)] = { ...createThread(), loaded }
+  }
+
+  /**
+   * 그 여행의 대화와 최근 질문·답을 서버에서 불러온다. 이미 불러온 대화는 그대로 보여 주면서 뒤에서 최신으로 바꾼다.
+   * 응답은 요청한 여행의 상태에만 쓰므로, 그 사이 여행을 바꿔도 다른 대화를 덮지 않는다.
+   * @param {string | null} [tripId]
+   */
+  async function loadThread(tripId = selectedId.value) {
+    if (!ownerId || tripsUnknown.value) return
     const { signal } = session
-    const target = thread.value
-    if (!target.conversation || target.loading) return
+    const key = keyOf(tripId)
+    if (!threads.value[key]) resetThread(tripId)
+    const target = threads.value[key]
+    if (target.loading) return
+    // 대화를 지우면 상태를 새로 만들므로, 지우기 전에 보낸 요청의 응답도 여기서 버려진다.
+    const isStale = () => signal.aborted || threads.value[key] !== target
     target.loading = true
     target.error = null
     try {
-      const page = await listChatMessages(target.conversation.id, null, signal)
-      if (signal.aborted) return
-      // 불러오는 사이 도착한 답은 뒤에 남긴다.
-      target.messages = joinById([...page.items].reverse(), target.messages)
-      target.nextCursor = page.nextCursor
+      let found
+      let answers
+      do {
+        // 불러오는 사이 답이 도착했으면 그 답이 빠진 응답일 수 있어 다시 받는다.
+        answers = target.answers
+        found = await findConversation(tripId, target, signal)
+        if (isStale()) return
+      } while (answers !== target.answers)
+      applyFound(tripId, found)
     } catch (error) {
-      if (signal.aborted) return
-      if (isNotFound(error)) {
-        target.gone = true
-        dropConversation(target.conversation.id)
-      } else target.error = chatLoadErrorText(error, '대화를 불러오지 못했어요.')
+      if (isStale()) return
+      if (target.loaded) target.refreshError = chatLoadErrorText(error, '최신 대화를 확인하지 못했어요.')
+      else target.error = chatLoadErrorText(error, '대화를 불러오지 못했어요.')
+      if (tripId && missingTarget(error) === 'trip') closeMissingTrip(tripId)
     } finally {
       target.loading = false
     }
   }
 
-  /** 더 오래된 질문·답을 앞에 붙인다. */
+  /**
+   * 서버에서 받은 대화를 반영한다. 같은 대화면 더 불러온 이전 메시지를 남기고,
+   * 다른 곳에서 지워졌거나 새로 시작한 대화면 통째로 바꾼다.
+   * @param {string | null} tripId
+   * @param {{ conversation: any, messages: any[], nextCursor: string | null } | null} found
+   */
+  function applyFound(tripId, found) {
+    const key = keyOf(tripId)
+    const target = threads.value[key]
+    if (target.loaded && key === keyOf(selectedId.value)) refreshCount.value++
+    if (target.conversation && target.conversation.id !== found?.conversation.id) {
+      threads.value[key] = { ...createThread(), ...found, loaded: true }
+      return
+    }
+    Object.assign(target, { loaded: true, refreshError: null })
+    if (!found) return
+    target.conversation = found.conversation
+    // 받은 것보다 오래된, 이미 불러온 메시지
+    const overlap = target.messages.findIndex((item) => item.id === found.messages[0]?.id)
+    if (overlap > 0 && found.nextCursor) {
+      target.messages = [...target.messages.slice(0, overlap), ...found.messages]
+    } else {
+      target.messages = found.messages
+      target.nextCursor = found.nextCursor
+    }
+  }
+
+  /**
+   * 그 여행의 대화와 최근 질문·답. 아직 대화가 없으면 null.
+   * 찾은 직후 지워지거나 다른 대화로 합쳐졌으면(404) 한 번 더 찾는다.
+   * @param {string | null} tripId
+   * @param {ReturnType<typeof createThread>} shown 지금 보여 주는 대화
+   * @param {AbortSignal} signal
+   */
+  async function findConversation(tripId, shown, signal) {
+    for (let again = true; ; again = false) {
+      const conversation = await getTripConversation(tripId, signal)
+      if (!conversation) return null
+      try {
+        return { conversation, ...(await listRecentMessages(conversation.id, shown, signal)) }
+      } catch (error) {
+        if (!again || !isNotFound(error)) throw error
+      }
+    }
+  }
+
+  /**
+   * 최근 질문·답을 시간순으로 받는다. 다른 기기에서 많이 물어 보여 주던 메시지와 이어지지 않으면
+   * 이전 페이지를 더 받아, 가운데가 빠지거나 더 불러온 메시지가 사라지지 않게 한다.
+   * @param {string} id
+   * @param {ReturnType<typeof createThread>} shown
+   * @param {AbortSignal} signal
+   */
+  async function listRecentMessages(id, shown, signal) {
+    let { items, nextCursor } = await listChatMessages(id, null, signal)
+    const known = new Set(shown.conversation?.id === id ? shown.messages.map((item) => item.id) : [])
+    for (let extra = 0; extra < REFRESH_EXTRA_PAGES; extra++) {
+      if (!nextCursor || !known.size || items.some((item) => known.has(item.id))) break
+      const page = await listChatMessages(id, nextCursor, signal)
+      items = [...items, ...page.items]
+      nextCursor = page.nextCursor
+    }
+    return { messages: items.reverse(), nextCursor }
+  }
+
+  /** 보고 있는 대화의 더 오래된 질문·답을 앞에 붙인다. */
   async function loadOlderMessages() {
     const { signal } = session
+    const tripId = selectedId.value
     const target = thread.value
-    if (!target.conversation || !target.nextCursor || target.loadingOlder) return
+    const cursor = target.nextCursor
+    if (!target.conversation || !cursor || target.loadingOlder) return
     target.loadingOlder = true
     target.olderError = null
     try {
-      const page = await listChatMessages(target.conversation.id, target.nextCursor, signal)
-      if (signal.aborted) return
+      const page = await listChatMessages(target.conversation.id, cursor, signal)
+      // 그 사이 갱신으로 시작 위치가 바뀌었으면 이어지지 않는 응답이다.
+      if (signal.aborted || target.nextCursor !== cursor) return
       target.messages = joinById([...page.items].reverse(), target.messages)
       target.nextCursor = page.nextCursor
     } catch (error) {
-      if (!signal.aborted) target.olderError = chatLoadErrorText(error, '이전 대화를 더 불러오지 못했어요.')
+      if (signal.aborted) return
+      if (isNotFound(error) && threads.value[keyOf(tripId)] === target) {
+        resetThread(tripId)
+        void loadThread(tripId)
+      } else target.olderError = chatLoadErrorText(error, '이전 대화를 더 불러오지 못했어요.')
     } finally {
       target.loadingOlder = false
     }
   }
 
-  /* ---------- 지난 대화 목록 ---------- */
-
-  const conversations = ref(/** @type {any[]} */ ([]))
-  const conversationsCursor = ref(/** @type {string | null} */ (null))
-  const conversationsLoading = ref(false)
-  const conversationsLoaded = ref(false)
-  const conversationsError = ref(/** @type {string | null} */ (null))
-  let listRequest = 0
-
-  /** @param {boolean} more 다음 페이지를 이어 붙일지 */
-  async function loadConversations(more = false) {
-    if (more && (!conversationsCursor.value || conversationsLoading.value)) return
-    const { signal } = session
-    const request = ++listRequest
-    conversationsLoading.value = true
-    conversationsError.value = null
-    try {
-      const page = await listChatConversations(more ? conversationsCursor.value : null, signal)
-      if (signal.aborted || request !== listRequest) return
-      conversations.value = more ? joinById(conversations.value, page.items) : page.items
-      conversationsCursor.value = page.nextCursor
-      conversationsLoaded.value = true
-    } catch (error) {
-      if (signal.aborted || request !== listRequest) return
-      conversationsError.value = chatLoadErrorText(error, '지난 대화를 불러오지 못했어요.')
-    } finally {
-      if (request === listRequest) conversationsLoading.value = false
-    }
-  }
-
-  /** 목록이 바뀌었을 때 부른다. 바뀌기 전에 보낸 목록 요청이 옛 내용을 되살리지 않게 다시 받는다. */
-  function replaceStaleList() {
-    if (conversationsLoading.value) void loadConversations()
-  }
-
-  /** @param {string} id */
-  function dropConversation(id) {
-    conversations.value = conversations.value.filter((item) => item.id !== id)
-    replaceStaleList()
-  }
-
   /**
-   * 대화 하나를 지운다. 이미 없는 대화면 지운 것으로 본다.
-   * @param {string} id
+   * 그 여행의 대화만 지운다. 이미 없는 대화면 지운 것으로 본다.
+   * @param {string | null} tripId
    */
-  async function removeConversation(id) {
+  async function removeConversation(tripId) {
     const { signal } = session
-    const asked = pending.value?.body.conversationId === id ? pending.value.key : null
+    const key = keyOf(tripId)
+    const id = threads.value[key]?.conversation?.id
+    if (!id) return
+    const asked = questions.value[key]?.key
     try {
       await deleteChatConversation(id, signal)
     } catch (error) {
       if (signal.aborted || !isNotFound(error)) throw error
     }
     if (signal.aborted) return
-    // 질문의 404가 먼저 와서 새 대화로 옮겨졌어도 같은 질문이면 끝낸다.
-    if (asked && pending.value?.key === asked) endQuestion()
-    if (thread.value.conversation?.id === id) newConversation()
-    dropConversation(id)
+    const question = questions.value[key]
+    if (question && question.key === asked) endQuestion(question)
+    // 지우는 사이 다른 기기에서 새로 시작한 대화를 받아 왔으면 그 대화는 남긴다.
+    const shown = threads.value[key]?.conversation
+    if (!shown || shown.id === id) resetThread(tripId, true)
   }
 
-  /** 모든 대화를 지운다. 서버는 아직 대화가 없는 첫 질문의 답도 저장하지 않으므로 끝나지 않은 질문도 끝낸다. */
-  async function removeAllConversations() {
-    const { signal } = session
-    await deleteAllChatConversations(signal)
-    if (signal.aborted) return
-    endQuestion()
-    if (thread.value.conversation) newConversation()
-    conversations.value = []
-    conversationsCursor.value = null
-    replaceStaleList()
-  }
+  /* ---------- 지워진 여행 ---------- */
 
-  /* ---------- 질문과 답 ---------- */
+  /**
+   * 여행이 지워져 닫힌 대화. 화면이 안내에 쓴다.
+   * `here`는 보고 있던 대화인지, `message`는 답을 받지 못한 질문이다.
+   */
+  const closedTrip = ref(/** @type {{ tripId: string, here: boolean, message: string } | null} */ (null))
 
-  const pending = ref(/** @type {PendingQuestion | null} */ (null))
-  const waiting = computed(() => pending.value?.phase === 'waiting')
-  /** 마지막으로 도착한 답. 화면이 낭독과 스크롤에 쓴다. */
-  const lastAnswer = ref(/** @type {{ message: any, here: boolean } | null} */ (null))
-  /** 끝나지 않은 질문이 지금 열린 대화의 것인지 */
-  const pendingHere = computed(() => !!pending.value && belongsHere(pending.value))
-
-  /** @param {PendingQuestion} question */
-  function belongsHere({ body, draftId }) {
-    const { conversation } = thread.value
-    if (body.conversationId) return conversation?.id === body.conversationId
-    return !conversation && thread.value.draftId === draftId
+  /**
+   * 보고 있던 여행이 지워졌으면 "여행 없음"으로 옮긴다. 앱은 다른 여행을 저절로 고르므로,
+   * 사용자가 고르지 않은 여행에 묻거나 담지 않게 한다.
+   * @param {string} tripId
+   */
+  function leaveTrip(tripId) {
+    if (withoutTrip.value || tripStore.currentId !== tripId) return
+    withoutTrip.value = true
+    closedTrip.value = { tripId, here: true, message: questions.value[tripId]?.body.message ?? '' }
   }
 
   /**
-   * 지금 열린 대화에 질문을 보낸다. 답을 기다리는 중이면 보내지 않는다.
+   * 지워진 여행의 대화 상태를 비운다. 서버의 대화는 여행과 함께 지워진다.
+   * @param {string} tripId
+   */
+  function forgetTrip(tripId) {
+    const question = questions.value[tripId]
+    if (question) {
+      if (closedTrip.value?.tripId !== tripId) closedTrip.value = { tripId, here: false, message: question.body.message }
+      endQuestion(question)
+    }
+    delete threads.value[tripId]
+    for (const id of Object.keys(saves.value)) if (id.startsWith(`${tripId}:`)) delete saves.value[id]
+  }
+
+  /**
+   * 서버가 없는 여행이라고 알려 주면 대화를 닫고 여행 목록을 맞춘다.
+   * @param {string} tripId
+   */
+  function closeMissingTrip(tripId) {
+    leaveTrip(tripId)
+    forgetTrip(tripId)
+    void tripStore.refreshTripList().catch(() => undefined)
+  }
+
+  // 앱이 다음 여행을 고르기 전에 알아야 하므로 바로 실행한다.
+  watch(
+    () => tripStore.trips.map((trip) => trip.id),
+    (ids, before) => {
+      const removed = before.filter((id) => !ids.includes(id))
+      if (!removed.length) return
+      if (removed.includes(tripStore.currentId)) leaveTrip(tripStore.currentId)
+      // 로그아웃도 여행 목록을 비운다. 그때는 세션이 끊기므로 이어 갈 질문을 지우지 않는다.
+      const { signal } = session
+      queueMicrotask(() => {
+        if (!signal.aborted) removed.forEach(forgetTrip)
+      })
+    },
+    { flush: 'sync' },
+  )
+
+  /* ---------- 질문과 답 ---------- */
+
+  const questions = ref(/** @type {Record<string, PendingQuestion>} */ ({}))
+  /** 보고 있는 여행의 끝나지 않은 질문 */
+  const pending = computed(() => questions.value[keyOf(selectedId.value)] ?? null)
+  /** 다른 여행에 남은 질문. 답을 기다리는 것을 먼저 알린다. */
+  const pendingElsewhere = computed(() => {
+    const others = Object.values(questions.value).filter((question) => question !== pending.value)
+    return others.find((question) => question.phase === 'waiting') ?? others[0] ?? null
+  })
+  /** 어느 여행이든 답을 기다리는 중인지 */
+  const waiting = computed(() => Object.values(questions.value).some((question) => question.phase === 'waiting'))
+  /** 마지막으로 도착한 답. 화면이 낭독과 스크롤, 알림에 쓴다. `here`는 보고 있는 대화의 답인지다. */
+  const lastAnswer = ref(/** @type {{ message: any, tripId: string | null, here: boolean } | null} */ (null))
+
+  /**
+   * 보고 있는 여행의 대화에 질문을 보낸다. 답을 기다리는 중이면 보내지 않는다.
    * @param {string} message
    * @returns {boolean} 보냈는지
    */
   function ask(message) {
-    if (!ownerId || waiting.value || !message.trim() || thread.value.gone) return false
-    startQuestion(
-      {
-        conversationId: thread.value.conversation?.id ?? null,
-        tripId: selectedTrip.value?.id ?? null,
-        message,
-      },
-      thread.value.draftId,
-    )
+    if (!ownerId || waiting.value || !message.trim() || !thread.value.loaded) return false
+    startQuestion({ conversationId: thread.value.conversation?.id ?? null, tripId: selectedId.value, message })
     return true
   }
 
   /**
    * 새 키로 질문 하나를 시작한다.
    * @param {import('../pendingQuestion').QuestionBody} body
-   * @param {number} draftId
    */
-  function startQuestion(body, draftId) {
-    pending.value = {
+  function startQuestion(body) {
+    const group = keyOf(body.tripId)
+    questions.value[group] = {
       runId: 0,
       key: newIdempotencyKey(),
       body: Object.freeze({ ...body }),
       sentAt: Date.now(),
-      draftId,
       phase: 'waiting',
       resending: false,
       uncertain: false,
@@ -343,28 +452,37 @@ export const useChatStore = defineStore('chat', () => {
       retryBlocked: false,
       deleted: false,
     }
-    void runQuestion()
+    void runQuestion(questions.value[group])
   }
 
-  function endQuestion() {
-    pending.value = null
-    clearPendingQuestion()
+  /** @param {PendingQuestion} question */
+  function endQuestion(question) {
+    delete questions.value[keyOf(question.body.tripId)]
+    forgetStored(question)
+  }
+
+  /**
+   * 저장소에는 마지막으로 보낸 질문 하나만 있으므로, 다른 여행의 질문은 지우지 않는다.
+   * @param {PendingQuestion} question
+   */
+  function forgetStored(question) {
+    if (ownerId && readPendingQuestion(ownerId)?.key === question.key) clearPendingQuestion()
   }
 
   /**
    * 질문을 보내고 답이 확정될 때까지 정해진 만큼만 다시 보낸다. 키와 본문은 바꾸지 않는다.
+   * @param {PendingQuestion} question
    * @param {boolean} resending 이미 보낸 적이 있는 질문인지
    */
-  async function runQuestion(resending = false) {
-    const question = pending.value
-    if (!question || !ownerId) return
+  async function runQuestion(question, resending = false) {
+    if (!ownerId) return
     const { signal } = session
     const runId = ++lastRunId
     Object.assign(question, { runId, resending, phase: 'waiting', errorText: null })
     const { key, body, sentAt } = question
     writePendingQuestion({ userId: ownerId, key, body, sentAt })
     /** 그 사이 로그아웃, 삭제, 새 질문으로 끝난 전송이면 결과를 버린다. */
-    const isCurrent = () => !signal.aborted && pending.value?.runId === runId
+    const isCurrent = () => !signal.aborted && questions.value[keyOf(body.tripId)]?.runId === runId
 
     let resends = 0
     let waited = 0
@@ -398,23 +516,49 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
+   * 답을 질문한 여행의 대화에 붙인다.
    * @param {PendingQuestion} question
    * @param {any} result
    */
   function receiveAnswer(question, { conversation, message, usage }) {
-    const asked = question.body.conversationId
-    const here = belongsHere(question) && (!asked || asked === conversation.id)
-    endQuestion()
-    if (here) {
-      thread.value.conversation = conversation
-      thread.value.messages = joinById(thread.value.messages, [message])
+    const { tripId, conversationId } = question.body
+    endQuestion(question)
+    const target = threads.value[keyOf(tripId)]
+    if (target?.conversation && target.conversation.id !== conversation.id) {
+      // 다른 곳에서 지우고 새로 시작한 대화에 이어졌다.
+      resetThread(tripId)
+      void loadThread(tripId)
+    } else if (target?.loaded || target?.loading) {
+      const known = target.conversation
+      target.answers++
+      target.conversation = conversation
+      target.messages = joinById(target.messages, [message])
+      // 불러오는 중이면 `loadThread`가 다시 받아 채운다.
+      if (!target.loading && (!conversationId || !known)) void fillEarlierMessages(tripId, target)
     }
-    if (conversationsLoaded.value) {
-      conversations.value = [conversation, ...conversations.value.filter((item) => item.id !== conversation.id)]
-    }
-    replaceStaleList()
     applyUsage(usage)
-    lastAnswer.value = { message, here }
+    lastAnswer.value = { message, tripId, here: tripId === selectedId.value }
+  }
+
+  /**
+   * 대화가 없는 줄 알고 물었는데 다른 기기에서 만든 대화에 이어졌을 수 있어, 앞의 질문·답을 채운다.
+   * 실패하면 도착한 답은 둔 채 대화를 다시 불러오고, 그래도 안 되면 화면이 "다시 시도"를 보여 준다.
+   * @param {string | null} tripId
+   * @param {ReturnType<typeof createThread>} target
+   */
+  async function fillEarlierMessages(tripId, target) {
+    const { signal } = session
+    const isStale = () => signal.aborted || threads.value[keyOf(tripId)] !== target
+    try {
+      const page = await listChatMessages(target.conversation.id, null, signal)
+      if (isStale()) return
+      target.messages = joinById([...page.items].reverse(), target.messages)
+      target.nextCursor = page.nextCursor
+    } catch {
+      if (isStale()) return
+      target.loaded = false
+      await loadThread(tripId)
+    }
   }
 
   /**
@@ -426,7 +570,7 @@ export const useChatStore = defineStore('chat', () => {
     Object.assign(question, { phase: 'failed', resending: false, errorText: questionErrorText(error) })
     // 앞선 전송이 처리됐을 수 있으면 거절돼도 같은 키를 남겨, 그 답을 다시 받을 수 있게 한다.
     if (outcome === 'finished') question.uncertain = false
-    if (!question.uncertain) clearPendingQuestion()
+    if (!question.uncertain) forgetStored(question)
 
     if (error instanceof ApiError && error.code === 'CHAT_BUSY') {
       question.retryBlocked = true
@@ -434,31 +578,40 @@ export const useChatStore = defineStore('chat', () => {
     }
     // 늦은 실패도 횟수에 들어가고, 꺼졌을 수도 있으므로 상태를 다시 읽는다.
     void loadStatus()
+    const { tripId } = question.body
     const missing = missingTarget(error)
-    if (missing === 'conversation') {
+    if (isTripMismatch(error)) void reloadMismatched(question)
+    else if (missing === 'conversation') {
       question.deleted = true
-      moveToNewConversation(question)
-    } else if (missing === 'trip') leaveMissingTrip(question.body.tripId)
+      void reloadForQuestion(question)
+    } else if (missing === 'trip' && tripId) closeMissingTrip(tripId)
     else if (missing === 'unknown') {
-      if (question.body.tripId) void tripStore.refreshTripList().catch(() => undefined)
+      if (tripId) void tripStore.refreshTripList().catch(() => undefined)
       void checkConversation(question)
     }
   }
 
   /**
-   * 없어진 대화의 질문을 새 대화로 옮긴다. 첫 질문이면 옮길 것이 없다.
+   * 질문이 가리키던 대화가 더는 맞지 않을 때, 그 여행의 대화를 서버에서 다시 받는다.
+   * 다시 물을 때 옛 대화 ID를 쓰지 않게 질문에서도 뺀다. 질문은 사용자가 눌러야만 다시 보낸다.
    * @param {PendingQuestion} question
    */
-  function moveToNewConversation(question) {
-    const id = question.body.conversationId
-    if (!id) return
-    const wasOpen = thread.value.conversation?.id === id
-    if (wasOpen) newConversation()
-    if (pending.value?.runId === question.runId && question.phase === 'failed') {
-      question.body = Object.freeze({ ...question.body, conversationId: null })
-      question.draftId = wasOpen ? thread.value.draftId : ++lastDraftId
-    }
-    dropConversation(id)
+  async function reloadForQuestion(question) {
+    const { tripId } = question.body
+    question.body = Object.freeze({ ...question.body, conversationId: null })
+    resetThread(tripId)
+    await loadThread(tripId)
+  }
+
+  /**
+   * 대화를 다시 불러온 뒤에 안내한다.
+   * @param {PendingQuestion} question
+   */
+  async function reloadMismatched(question) {
+    const text = question.errorText
+    Object.assign(question, { retryBlocked: true, errorText: '이 여행의 대화를 다시 불러오고 있어요.' })
+    await reloadForQuestion(question)
+    Object.assign(question, { retryBlocked: false, errorText: text })
   }
 
   /**
@@ -467,34 +620,29 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function checkConversation(question) {
     const { signal } = session
-    const id = question.body.conversationId
-    if (!id) return
+    const { conversationId, tripId } = question.body
+    if (!conversationId) return
     try {
-      await listChatMessages(id, null, signal)
+      await listChatMessages(conversationId, null, signal)
     } catch (error) {
-      if (!signal.aborted && isNotFound(error)) moveToNewConversation(question)
+      const isCurrent = !signal.aborted && questions.value[keyOf(tripId)]?.runId === question.runId
+      if (isCurrent && question.phase === 'failed' && isNotFound(error)) await reloadForQuestion(question)
     }
   }
 
   /**
-   * 지워진 여행을 기준에서 뺀다. 목록을 새로 받으면 앱이 다른 여행을 고르므로, 그 여행으로 묻거나 담지 않게
-   * 사용자가 다시 고를 때까지 "여행 없이"로 둔다.
-   * @param {string | null} tripId
-   */
-  function leaveMissingTrip(tripId) {
-    if (!withoutTrip.value && tripStore.currentId === tripId) withoutTrip.value = true
-    void tripStore.refreshTripList().catch(() => undefined)
-  }
-
-  /**
-   * 실패한 질문을 다시 보낸다. 앞선 전송의 결과를 모르면 같은 키와 처음 본문으로,
-   * 결과가 확정됐으면 새 키와 지금 고른 여행으로 묻는다.
+   * 보고 있는 대화의 실패한 질문을 다시 보낸다. 앞선 전송의 결과를 모르면 같은 키와 처음 본문으로,
+   * 결과가 확정됐으면 새 키로 묻는다. 어느 쪽이든 처음 질문한 여행을 따른다.
    */
   function retryQuestion() {
     const question = pending.value
-    if (!question || question.phase !== 'failed' || question.retryBlocked) return
-    if (question.uncertain) void runQuestion(true)
-    else startQuestion({ ...question.body, tripId: selectedTrip.value?.id ?? null }, question.draftId)
+    if (!question || question.phase !== 'failed' || question.retryBlocked || waiting.value) return
+    if (question.uncertain) {
+      void runQuestion(question, true)
+      return
+    }
+    const { conversation, loaded } = thread.value
+    startQuestion({ ...question.body, conversationId: loaded ? (conversation?.id ?? null) : question.body.conversationId })
   }
 
   /**
@@ -504,53 +652,73 @@ export const useChatStore = defineStore('chat', () => {
   function discardQuestion() {
     const question = pending.value
     if (question?.phase !== 'failed') return ''
-    endQuestion()
+    endQuestion(question)
     return question.body.message
   }
 
-  /** 끝나지 않은 질문이 있는 대화로 간다. */
-  async function openPendingQuestion() {
-    const question = pending.value
-    if (!question || belongsHere(question)) return
-    const { conversationId } = question.body
-    if (conversationId) {
-      await openConversation(conversations.value.find((item) => item.id === conversationId) ?? { id: conversationId })
-    } else thread.value = createThread(null, question.draftId)
+  /** 다른 여행에 남은 질문의 대화로 간다. */
+  async function openPendingElsewhere() {
+    if (pendingElsewhere.value) await chooseTrip(pendingElsewhere.value.body.tripId)
   }
 
   /* ---------- 추천 장소 담기 ---------- */
 
   /** `여행 id:관광지 id`별 담기 상태. 결과를 모르는 실패는 키를 남겨 같은 키로 다시 보낸다. */
   const saves = ref(/** @type {Record<string, { key: string | null, saving: boolean, error: string | null }>} */ ({}))
+  /** "여행 없음" 대화에서 관광지마다 마지막으로 고른 담을 여행 */
+  const saveTargets = ref(/** @type {Record<string, string>} */ ({}))
 
-  /** @param {string} attractionId */
-  const saveId = (attractionId) => `${selectedTrip.value?.id ?? ''}:${attractionId}`
+  /** @param {string | null} tripId @param {string} attractionId */
+  const saveId = (tripId, attractionId) => `${keyOf(tripId)}:${attractionId}`
+
+  /** @param {string} tripId @param {string} attractionId */
+  const isSavedIn = (tripId, attractionId) =>
+    !!tripStore.workspaces
+      .find((workspace) => workspace.trip.id === tripId)
+      ?.places.some((place) => place.attractionId === attractionId)
 
   /**
-   * 카드에 보여 줄 담기 상태. 이미 담겼는지는 여행의 장소 목록으로 판단한다.
+   * 카드에 보여 줄 담기 상태. 담을 곳은 그 대화의 여행이고, "여행 없음"이면 카드마다 고른 여행이다.
+   * 이미 담겼는지는 여행의 장소 목록으로 판단한다.
    * @param {string} attractionId
    * @returns {{ state: 'ready' | 'saving' | 'saved' | 'completed', error: string | null }}
    */
   function placeState(attractionId) {
     const trip = selectedTrip.value
-    if (!trip) return { state: 'ready', error: saves.value[saveId(attractionId)]?.error ?? null }
-    if (savedIds.value.has(attractionId)) return { state: 'saved', error: null }
-    const save = saves.value[saveId(attractionId)]
+    const tripId = trip?.id ?? saveTargets.value[attractionId] ?? null
+    if (tripId && isSavedIn(tripId, attractionId)) return { state: 'saved', error: null }
+    const save = saves.value[saveId(tripId, attractionId)]
     if (save?.saving) return { state: 'saving', error: null }
-    return isTripCompleted(trip) ? { state: 'completed', error: null } : { state: 'ready', error: save?.error ?? null }
+    return trip && isTripCompleted(trip)
+      ? { state: 'completed', error: null }
+      : { state: 'ready', error: save?.error ?? null }
   }
 
   /**
-   * 추천 장소를 기준 여행에 담는다. 담는 중이거나 이미 담겼으면 다시 보내지 않는다.
+   * "여행 없음" 대화의 추천 장소를 담을 여행을 고른다. 앱의 현재 여행은 바뀌지만 대화는 그대로 둔다.
+   * @param {string} tripId
+   */
+  async function chooseSaveTrip(tripId) {
+    lastChoice++
+    withoutTrip.value = true
+    await selectAppTrip(tripId)
+  }
+
+  /**
+   * 추천 장소를 그 대화의 여행에 담는다. 담는 중이거나 이미 담겼으면 다시 보내지 않는다.
    * @param {string} attractionId
+   * @param {string | null} [target] "여행 없음" 대화에서 고른 담을 여행
    * @returns {Promise<boolean>} 이번에 담았는지
    */
-  async function savePlace(attractionId) {
-    const trip = selectedTrip.value
-    if (!trip || placeState(attractionId).state !== 'ready') return false
+  async function savePlace(attractionId, target = null) {
+    const fromNoTrip = selectedId.value === null
+    const tripId = selectedId.value ?? target
+    // 담기는 앱의 현재 여행에만 할 수 있다.
+    if (!tripId || tripStore.currentId !== tripId) return false
+    if (fromNoTrip) saveTargets.value[attractionId] = tripId
+    if (placeState(attractionId).state !== 'ready') return false
     const { signal } = session
-    const tripId = trip.id
-    const id = saveId(attractionId)
+    const id = saveId(tripId, attractionId)
     const key = saves.value[id]?.key ?? newIdempotencyKey()
     saves.value[id] = { key, saving: true, error: null }
     try {
@@ -561,11 +729,20 @@ export const useChatStore = defineStore('chat', () => {
     } catch (error) {
       if (signal.aborted) return false
       // 담기는 됐고 이어진 새로고침만 실패한 경우
-      if (tripStore.currentId === tripId && savedIds.value.has(attractionId)) {
+      if (isSavedIn(tripId, attractionId)) {
         delete saves.value[id]
         return true
       }
       const tripStillListed = tripStore.trips.some((item) => item.id === tripId)
+      if (isNotFound(error) && !tripStillListed) {
+        // 보고 있던 여행이면 대화도 닫혔으므로 카드가 아니라 화면이 알린다(`closedTrip`).
+        delete saves.value[id]
+        if (fromNoTrip) {
+          delete saveTargets.value[attractionId]
+          saves.value[saveId(null, attractionId)] = { key: null, saving: false, error: TRIP_GONE_MESSAGE }
+        }
+        return false
+      }
       const cause = classifyAddPlaceNotFound(error, {
         tripListRefreshed: !tripStore.isTripListUnverifiedAfter(error),
         tripStillListed,
@@ -573,13 +750,6 @@ export const useChatStore = defineStore('chat', () => {
       let text = placeErrorText(error, '장소를 담지 못했어요. 다시 시도해 주세요.')
       if (cause === 'attraction-gone') text = ATTRACTION_UNAVAILABLE_MESSAGE
       else if (cause === 'unknown') text = ADD_PLACE_UNKNOWN_NOT_FOUND_MESSAGE
-      if (isNotFound(error) && !tripStillListed) {
-        // 앱이 다른 여행을 골랐어도 그 여행에 담지 않게, 사용자가 다시 고르게 한다.
-        delete saves.value[id]
-        withoutTrip.value = true
-        saves.value[saveId(attractionId)] = { key: null, saving: false, error: TRIP_GONE_MESSAGE }
-        return false
-      }
       // 확정된 거절만 다음에 새 키로 시작한다.
       const decided = error instanceof ApiError && error.status < 500 && !isUncertainResult(error)
       saves.value[id] = { key: decided ? null : key, saving: false, error: text }
@@ -613,7 +783,7 @@ export const useChatStore = defineStore('chat', () => {
   /* ---------- 사용자 전환 ---------- */
 
   /**
-   * 챗봇 화면에 들어올 때 부른다. 새로고침 전에 기다리던 질문이 있으면 이어 간다.
+   * 챗봇 화면에 들어올 때 부른다. 앱의 현재 여행의 대화를 열고, 새로고침 전에 기다리던 질문이 있으면 이어 간다.
    * @param {string} userId
    */
   function enter(userId) {
@@ -623,17 +793,20 @@ export const useChatStore = defineStore('chat', () => {
       const stored = readPendingQuestion(userId)
       if (stored) resumeQuestion(stored)
     }
+    lastChoice++
+    withoutTrip.value = false
     void loadStatus()
+    void loadThread()
   }
 
   /** @param {import('../pendingQuestion').StoredQuestion} stored */
   function resumeQuestion({ key, body, sentAt }) {
-    pending.value = {
+    const group = keyOf(body.tripId)
+    questions.value[group] = {
       runId: 0,
       key,
       body: Object.freeze(body),
       sentAt,
-      draftId: thread.value.draftId,
       phase: 'failed',
       resending: false,
       uncertain: true,
@@ -641,8 +814,7 @@ export const useChatStore = defineStore('chat', () => {
       retryBlocked: false,
       deleted: false,
     }
-    void openPendingQuestion()
-    if (Date.now() - sentAt <= AUTO_RESUME_LIMIT_MS) void runQuestion(true)
+    if (Date.now() - sentAt <= AUTO_RESUME_LIMIT_MS) void runQuestion(questions.value[group], true)
   }
 
   /**
@@ -658,16 +830,13 @@ export const useChatStore = defineStore('chat', () => {
     status.value = null
     statusState.value = 'loading'
     withoutTrip.value = false
-    pending.value = null
+    lastChoice++
+    questions.value = {}
+    threads.value = {}
     lastAnswer.value = null
+    closedTrip.value = null
     saves.value = {}
-    listRequest++
-    conversations.value = []
-    conversationsCursor.value = null
-    conversationsLoading.value = false
-    conversationsLoaded.value = false
-    conversationsError.value = null
-    newConversation()
+    saveTargets.value = {}
   }
 
   /**
@@ -689,29 +858,25 @@ export const useChatStore = defineStore('chat', () => {
     statusState,
     loadStatus,
     selectedTrip,
+    tripsUnknown,
     chooseTrip,
+    threadName,
     thread,
-    newConversation,
-    openConversation,
-    loadMessages,
+    refreshCount,
+    loadThread,
     loadOlderMessages,
-    conversations,
-    conversationsCursor,
-    conversationsLoading,
-    conversationsLoaded,
-    conversationsError,
-    loadConversations,
     removeConversation,
-    removeAllConversations,
+    closedTrip,
     pending,
-    pendingHere,
+    pendingElsewhere,
     waiting,
     lastAnswer,
     ask,
     retryQuestion,
     discardQuestion,
-    openPendingQuestion,
+    openPendingElsewhere,
     placeState,
+    chooseSaveTrip,
     savePlace,
     isGuideSeen,
     markGuideSeen,

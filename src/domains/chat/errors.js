@@ -49,6 +49,12 @@ export function missingTarget(error) {
   return 'tripId' in fields ? 'trip' : 'unknown'
 }
 
+/**
+ * 질문한 여행과 대화의 여행이 달라 거절됐는지. 화면이 들고 있던 대화가 낡았다는 뜻이다.
+ * @param {unknown} error
+ */
+export const isTripMismatch = (error) => error instanceof ApiError && error.code === 'CHAT_TRIP_MISMATCH'
+
 /** @type {Record<string, string>} */
 const QUESTION_ERROR_TEXT = {
   NETWORK_ERROR: '연결이 끊겨 답을 받지 못했어요. 다시 시도하면 같은 질문의 답을 이어서 확인해요.',
@@ -59,6 +65,7 @@ const QUESTION_ERROR_TEXT = {
   CHAT_UNAVAILABLE: '지금은 여행 도우미를 쓸 수 없어요. 나중에 다시 찾아 주세요.',
   CHAT_DAILY_LIMIT_EXCEEDED: '오늘 물어볼 수 있는 횟수를 모두 썼어요. 내일 다시 물어봐 주세요.',
   CHAT_SERVICE_LIMIT_EXCEEDED: '오늘은 여행 도우미 이용이 모두 끝났어요. 내일 다시 물어봐 주세요.',
+  CHAT_TRIP_MISMATCH: '이 여행의 대화가 바뀌어 질문을 보내지 못했어요. 대화를 확인한 뒤 다시 시도해 주세요.',
   CHAT_AI_ERROR: 'AI가 답을 만들지 못했어요. 다시 물어봐 주세요.',
   CHAT_TIMEOUT: 'AI가 제시간에 답을 만들지 못했어요. 질문을 짧게 나눠 다시 물어봐 주세요.',
   RESOURCE_NOT_FOUND: '이 대화나 고른 여행이 지워진 것 같아요. 다시 시도해 주세요.',
@@ -76,9 +83,9 @@ export function questionErrorText(error) {
       if (code === 'SIZE') return '질문이 너무 길어요. 짧게 고쳐서 다시 물어봐 주세요.'
       if (code === 'NOT_BLANK') return '질문을 입력해 주세요.'
     }
-    const missing = missingTarget(error)
-    if (missing === 'conversation') return '대화가 지워져서 이 질문의 답은 남지 않았어요. 다시 시도하면 새 대화로 물어요.'
-    if (missing === 'trip') return '고른 여행이 지워졌어요. 위에서 여행을 다시 고른 뒤 다시 시도해 주세요.'
+    if (missingTarget(error) === 'conversation') {
+      return '묻던 대화가 지워졌거나 바뀌어서 답이 남지 않았어요. 다시 시도하면 지금 대화에 이어서 물어요.'
+    }
     if (error.code in QUESTION_ERROR_TEXT) return QUESTION_ERROR_TEXT[error.code]
   }
   return '답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요.'

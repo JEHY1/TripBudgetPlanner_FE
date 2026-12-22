@@ -8,7 +8,7 @@ import { isTripCompleted } from '@/domains/trip/types'
 import { formatMonthDayWithWeekday } from '@/shared/utils/date'
 import { useChatStore } from '../stores/chatStore'
 
-/** 질문의 기준 여행을 고른다. `saving`이면 추천 장소를 담을 여행을 고르는 중이다. */
+/** 대화를 볼 여행을 고른다. `saving`이면 "여행 없음" 대화의 추천 장소를 담을 여행을 고르는 중이다. */
 const props = defineProps({
   saving: { type: Boolean, default: false },
 })
@@ -17,6 +17,10 @@ const emit = defineEmits(['close', 'chosen', 'create'])
 const chat = useChatStore()
 const { selectedTrip } = storeToRefs(chat)
 const { trips } = storeToRefs(useTripStore())
+const SUBTITLE = {
+  saving: '앱의 현재 여행도 함께 바뀌고, 이 대화는 그대로 이어져요.',
+  browsing: '대화는 여행마다 따로 이어져요. 앱의 현재 여행도 함께 바뀌어요.',
+}
 const pendingId = ref(/** @type {string | null} */ (null))
 const error = ref('')
 
@@ -32,8 +36,9 @@ async function choose(tripId) {
   pendingId.value = tripId
   error.value = ''
   try {
-    await chat.chooseTrip(tripId)
-    emit('chosen')
+    if (props.saving && tripId) await chat.chooseSaveTrip(tripId)
+    else await chat.chooseTrip(tripId)
+    emit('chosen', tripId)
   } catch {
     error.value = '여행 정보를 불러오지 못했어요. 다시 시도해 주세요.'
   } finally {
@@ -44,8 +49,8 @@ async function choose(tripId) {
 
 <template>
   <BottomSheet
-    :title="saving ? '어느 여행에 담을까요?' : '어떤 여행을 기준으로 물어볼까요?'"
-    :subtitle="trips.length ? '고른 여행을 기준으로 이어서 답해요. 앱의 현재 여행도 함께 바뀌어요.' : undefined"
+    :title="saving ? '어느 여행에 담을까요?' : '어떤 여행의 대화를 볼까요?'"
+    :subtitle="trips.length ? SUBTITLE[saving ? 'saving' : 'browsing'] : undefined"
     @close="emit('close')"
   >
     <p v-if="!trips.length" class="empty">
