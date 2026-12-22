@@ -10,13 +10,13 @@ import { getPriceSources } from '@/domains/transport/api'
 import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { ApiError } from '@/shared/api/client'
 import PerformanceSection from './components/PerformanceSection.vue'
+import PlaceFeeSection from './components/PlaceFeeSection.vue'
 import TransportSection from './components/TransportSection.vue'
 
-/** 여행 비용 찾기 화면. 교통비를 비교하고, 서버가 공연을 찾아 주면 공연도 함께 본다. */
-const TABS = /** @type {{ key: 'transport' | 'performance', label: string }[]} */ ([
-  { key: 'transport', label: '교통' },
-  { key: 'performance', label: '공연' },
-])
+/**
+ * 여행 비용 찾기 화면. 교통비를 비교하고, 서버가 켜 둔 것만 공연 찾기와 담은 장소의 입장료를 함께 본다.
+ * @typedef {'transport' | 'performance' | 'fees'} TabKey
+ */
 
 const router = useRouter()
 const { trip } = storeToRefs(useTripStore())
@@ -27,6 +27,7 @@ const sources = ref(/** @type {import('@/domains/transport/api').PriceSource[]} 
 const sourceState = ref(/** @type {'loading' | 'ready' | 'off' | 'error'} */ ('loading'))
 /** 꺼져 있거나 이 기능이 없는 서버면 교통 화면만 보여 준다. */
 const performanceAvailable = ref(false)
+const placeFeeAvailable = ref(false)
 const closing = new AbortController()
 onBeforeUnmount(() => closing.abort())
 
@@ -36,6 +37,7 @@ async function loadSources() {
     const result = await getPriceSources(closing.signal)
     sources.value = result.transport
     performanceAvailable.value = result.performanceAvailable
+    placeFeeAvailable.value = result.placeFeeAvailable
     sourceState.value = sources.value.some((source) => source.status === 'AVAILABLE') ? 'ready' : 'off'
   } catch (error) {
     // 이 기능이 없는 서버는 404로 답한다. 꺼진 것과 같게 본다.
@@ -44,41 +46,51 @@ async function loadSources() {
 }
 onMounted(loadSources)
 
+const tabs = computed(() => {
+  const list = /** @type {{ key: TabKey, label: string }[]} */ ([{ key: 'transport', label: '교통' }])
+  if (performanceAvailable.value) list.push({ key: 'performance', label: '공연' })
+  if (placeFeeAvailable.value) list.push({ key: 'fees', label: '입장료' })
+  return list
+})
 const title = computed(() =>
-  performanceAvailable.value || sourceState.value === 'loading' ? '비용 찾기' : '교통비 비교',
+  tabs.value.length > 1 || sourceState.value === 'loading' ? '비용 찾기' : '교통비 비교',
 )
 
 /* ---------- 탭 ---------- */
 
-const chosenTab = ref(/** @type {'transport' | 'performance'} */ ('transport'))
-const tab = computed(() => (performanceAvailable.value ? chosenTab.value : 'transport'))
-/** 공연 탭을 처음 열 때 찾기 시작하고, 그 뒤에는 결과를 남겨 둔다. */
+const chosenTab = ref(/** @type {TabKey} */ ('transport'))
+const tab = computed(() => (tabs.value.some(({ key }) => key === chosenTab.value) ? chosenTab.value : 'transport'))
+/** 공연과 입장료는 탭을 처음 열 때 찾기 시작하고, 그 뒤에는 결과를 남겨 둔다. */
 const performanceOpened = ref(false)
+const feesOpened = ref(false)
 watch(
   tab,
   (now) => {
     if (now === 'performance') performanceOpened.value = true
+    if (now === 'fees') feesOpened.value = true
   },
   { immediate: true },
 )
 
-/* ---------- 로그인이 만료되면 두 탭에서 고른 것을 함께 보관한다 ---------- */
+/* ---------- 로그인이 만료되면 탭마다 고른 것을 함께 보관한다 ---------- */
 
 const transport = ref(/** @type {InstanceType<typeof TransportSection> | null} */ (null))
 const performance = ref(/** @type {InstanceType<typeof PerformanceSection> | null} */ (null))
+const fees = ref(/** @type {InstanceType<typeof PlaceFeeSection> | null} */ (null))
 const restored = ref(/** @type {any} */ (null))
 
 const draft = useSessionDraft(() => {
   const plan = transport.value?.snapshot() ?? null
   const conditions = performance.value?.snapshot() ?? null
-  return plan || conditions ? { tripId: trip.value.id, tab: tab.value, plan, conditions } : null
+  const period = fees.value?.snapshot() ?? null
+  return plan || conditions || period ? { tripId: trip.value.id, tab: tab.value, plan, conditions, period } : null
 })
 draft.restore((saved) => {
   if (saved.tripId !== trip.value.id) return
   restored.value = saved
   chosenTab.value = saved.tab ?? 'transport'
 })
-/** 보관한 여행의 것만 되돌린다. @param {'plan' | 'conditions'} part */
+/** 보관한 여행의 것만 되돌린다. @param {'plan' | 'conditions' | 'period'} part */
 const restoredPart = (part) => (restored.value?.tripId === trip.value.id ? (restored.value[part] ?? null) : null)
 
 function goBack() {
@@ -90,8 +102,8 @@ function goBack() {
 <template>
   <FullScreenLayout tone="bg">
     <SubPageHeader :title="title" @back="goBack" />
-    <div v-if="performanceAvailable" class="tabs">
-      <SegmentedTabs v-model="chosenTab" :tabs="TABS" />
+    <div v-if="tabs.length > 1" class="tabs">
+      <SegmentedTabs v-model="chosenTab" :tabs="tabs" />
     </div>
     <!-- 여행이 바뀌면 그 여행의 날짜와 예산으로 다시 시작한다. 탭을 오가도 고른 값과 결과가 남게 감추기만 한다 -->
     <template v-if="trip.id">
@@ -113,6 +125,16 @@ function goBack() {
           :trip="trip"
           :restored="restoredPart('conditions')"
           @record="router.push({ path: '/record', query: { place: $event } })"
+        />
+      </div>
+      <div v-if="feesOpened" v-show="tab === 'fees'" class="panel">
+        <PlaceFeeSection
+          ref="fees"
+          :key="trip.id"
+          :trip="trip"
+          :active="tab === 'fees'"
+          :restored="restoredPart('period')"
+          @explore="router.push('/explore')"
         />
       </div>
     </template>
