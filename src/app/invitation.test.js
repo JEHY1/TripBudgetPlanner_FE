@@ -123,6 +123,18 @@ describe('아이디로 초대', () => {
     expect(dialog().textContent).toContain('5분 뒤에 다시')
   })
 
+  it('초대가 너무 잦으면 기다릴 시간을 알리고, 그 전에 다시 눌러도 보내지 않는다', async () => {
+    server.routes[lookup] = invitable
+    server.routes[send] = () => json({ code: 'RATE_LIMITED' }, 429, { 'Retry-After': '300' })
+    app = await openApp('/trips/12/members')
+    await enterId('seoyeon')
+    await press('초대 보내기', dialog())
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain('5분 뒤에 다시')
+    await press('초대 보내기', dialog())
+    expect(callsOf(send)).toHaveLength(1)
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain('5분 뒤에 다시')
+  })
+
   it('답을 기다리는 초대까지 8명이면 이유와 함께 막는다', async () => {
     server.sent = Array.from({ length: 7 }, (_, index) => sentOf(String(index + 1)))
     app = await openApp('/trips/12/members')
