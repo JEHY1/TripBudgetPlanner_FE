@@ -99,7 +99,8 @@ export function useReportCharts(summary: Ref<ReportSummaryDto | null>) {
       const plan = i.plan ?? 0
       const diff = plan - i.spent
       let note = `계획 ${formatWon(plan)}`
-      if (i.plan === null || plan === 0) note = '계획 없이 쓴 돈'
+      if (plan === 0 && i.spent > 0) note = '계획 없이 쓴 돈'
+      else if (i.plan === null) note = '계획 미정'
       else if (diff > 0) note += ` · ${formatWon(diff)} 남음`
       else if (diff < 0) note += ` · ${formatWon(-diff)} 더 씀`
       else note += ' · 계획대로'

@@ -8,7 +8,7 @@ import { useToast } from '@/shared/composables/useToast'
 const STAY_ROUTES = ['login', 'register', 'new-trip', 'account', 'notifications', 'chat', 'invitation', 'invite']
 
 /**
- * 보던 여행이 지워졌거나 내보내져 더는 볼 수 없을 때, 알리고 다음 여행의 홈으로 옮긴다.
+ * 보던 여행이 지워졌거나 내보내져 더는 볼 수 없을 때, 알리고 다음 여행의 홈으로 옮긴다. 남은 여행이 없으면 빈 홈이다.
  * 작성 중이던 내용이 다음 여행에 저장되지 않도록 옮길 때까지 화면을 쓸 수 없게 막는다.
  * @returns {{ relocating: import('vue').ComputedRef<boolean> }}
  */
@@ -24,7 +24,7 @@ export function useLostTrip() {
       if (!lost) return
       try {
         if (!STAY_ROUTES.includes(String(router.currentRoute.value.name))) {
-          await leaveWithoutAsking(() => router.replace({ name: trips.trips.length ? 'home' : 'new-trip' }))
+          await leaveWithoutAsking(() => router.replace({ name: 'home' }))
         }
         await nextTripReady(trips)
       } finally {

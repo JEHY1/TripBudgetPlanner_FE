@@ -85,6 +85,7 @@ watch(
       @close="closeSheet"
       @create="router.replace('/trips/new')"
       @edit="editTrip"
+      @emptied="router.replace({ name: 'home' })"
     />
     <PlaceDetailSheet
       v-else-if="sheet === 'place' && sheetPlaceId"

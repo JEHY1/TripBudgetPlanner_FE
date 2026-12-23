@@ -6,8 +6,10 @@ import { useTripStore } from '@/domains/trip/stores/tripStore'
 import { listAllReceipts, UNSETTLED_RECEIPT_STATUSES, type ReceiptDto } from '@/domains/receipt/api'
 import AppIcon from '@/shared/components/icon/AppIcon.vue'
 import ChipButton from '@/shared/components/form/ChipButton.vue'
+import ExpenseLoadNotice from '@/domains/expense/components/ExpenseLoadNotice.vue'
 import ExpenseRowItem from '@/domains/expense/components/ExpenseRowItem.vue'
 import { matchesExpenseKeyword, useExpenseRows, toExpenseRow } from '@/domains/expense/composables/useExpenseRows'
+import { useExpenseLoad } from '@/domains/expense/composables/useExpenseLoad'
 import { useRecorder } from '@/domains/expense/composables/useRecorder'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
@@ -35,24 +37,11 @@ watch(
   },
   { immediate: true },
 )
-const reloading = ref(false)
 const migrating = ref(false)
 
 /** 이 기기에만 남은(서버로 아직 못 옮긴) 소비 */
 const pendingCount = computed(() => current.value.pendingLocalExpenses.length)
 const pendingFailed = computed(() => current.value.pendingLocalExpenses.some((item) => item.lastError !== null))
-
-async function reloadExpenses() {
-  if (reloading.value) return
-  reloading.value = true
-  try {
-    await tripStore.refreshExpenses()
-  } catch {
-    // 오류는 expensesError로 표시한다.
-  } finally {
-    reloading.value = false
-  }
-}
 
 async function retryMigration() {
   if (migrating.value) return
@@ -63,6 +52,7 @@ async function retryMigration() {
     migrating.value = false
   }
 }
+const { missing } = useExpenseLoad()
 const { sorted } = useExpenseRows()
 const { recorderOf } = useRecorder()
 const { spent } = useBudgetSummary()
@@ -114,16 +104,13 @@ const summary = computed(() => {
 
 <template>
   <div class="history">
-    <div class="total">
+    <div v-if="!missing" class="total">
       <span class="label">이번 여행에서 쓴 돈</span>
       <b class="amount">{{ formatWon(spent) }}</b>
       <span class="summary">{{ summary }}</span>
     </div>
 
-    <div v-if="current.expensesError" class="notice" role="alert">
-      <span>소비 내역을 불러오지 못했어요.</span>
-      <button type="button" :disabled="reloading" @click="reloadExpenses">다시 시도</button>
-    </div>
+    <ExpenseLoadNotice class="load-notice" />
     <div v-if="pendingCount > 0" class="notice">
       <span>
         이 기기에만 저장된 기록 {{ pendingCount }}건을 서버로 옮기는 중이에요.
@@ -137,20 +124,20 @@ const summary = computed(() => {
       <button type="button" @click="router.push(pendingReceipts.length === 1 ? { path: '/receipt', query: { id: pendingReceipts[0].id } } : '/receipt')">확인하기</button>
     </div>
 
-    <div class="search-wrap">
+    <div v-if="!missing" class="search-wrap">
       <label class="search">
         <AppIcon name="search" :size="18" class="search-icon" />
         <input v-model="keyword" type="search" placeholder="장소·상호·메모 검색" aria-label="소비 내역 검색" />
       </label>
     </div>
 
-    <div class="chips no-scrollbar">
+    <div v-if="!missing" class="chips no-scrollbar">
       <ChipButton v-for="c in chips" :key="c.key" :selected="category === c.key" @click="category = c.key">
         {{ c.label }}
       </ChipButton>
     </div>
 
-    <div class="groups">
+    <div v-if="!missing" class="groups">
       <section v-for="g in groups" :key="g.date" class="group">
         <div class="group-head">
           <b>{{ g.label }}</b>
@@ -191,6 +178,9 @@ const summary = computed(() => {
 .summary {
   font-size: 13px;
   color: var(--color-text-faint);
+}
+.load-notice {
+  margin: 0 16px 10px;
 }
 .notice {
   margin: 0 16px 10px;

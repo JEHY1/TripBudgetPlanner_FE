@@ -78,7 +78,7 @@ router.beforeEach(async (to, from) => {
 
   if (to.name === 'push-open') return resolvePushOpenTarget(to.query, userId)
 
-  if (to.name === 'new-trip' || to.name === 'account' || to.name === 'notifications' || to.name === 'invitation') return true
+  if (to.name === 'account' || to.name === 'notifications' || to.name === 'invitation') return true
 
   try {
     await trips.initialize(userId)
@@ -87,8 +87,8 @@ router.beforeEach(async (to, from) => {
   }
   if (auth.user?.id !== userId) return false
 
-  // 여행 도우미는 여행이 없어도 쓸 수 있다.
-  if (to.name === 'chat') return true
+  // 여행 도우미와 새 여행은 여행이 없어도 쓸 수 있다. 새 여행은 여행이 있는지에 따라 보여 줄 것이 달라 목록을 읽고 연다.
+  if (to.name === 'chat' || to.name === 'new-trip') return true
 
   // 여행이 없으면 홈에서 만들도록 안내한다. 홈에서 누른 것이면 왜 열리지 않는지 알린다.
   if (trips.trips.length === 0) {

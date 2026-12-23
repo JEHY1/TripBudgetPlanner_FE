@@ -18,6 +18,7 @@ import { useSharingStore } from '@/domains/sharing/stores/sharingStore'
 import { useTripSchedule } from '@/domains/trip/composables/useTripSchedule'
 import { useBudgetSummary } from '@/domains/budget/composables/useBudgetSummary'
 import { useSavedPlaces } from '@/domains/place/composables/useSavedPlaces'
+import { useExpenseLoad } from '@/domains/expense/composables/useExpenseLoad'
 import { useExpenseRows } from '@/domains/expense/composables/useExpenseRows'
 import { formatWon, toPercentWidth } from '@/shared/utils/format'
 import { useToast } from '@/shared/composables/useToast'
@@ -39,6 +40,7 @@ const schedule = useTripSchedule()
 const budget = useBudgetSummary()
 const { places } = useSavedPlaces()
 const { rows } = useExpenseRows()
+const expenseLoad = useExpenseLoad()
 const toast = useToast()
 
 const visibleQuickActions = computed(() =>
@@ -124,7 +126,7 @@ async function toggleVisited(placeId: string) {
         :line="budget.hero.value.line"
         :color="budget.hero.value.color"
         :rate-width="toPercentWidth(budget.rate.value)"
-        :spent-text="formatWon(budget.spent.value)"
+        :spent-text="budget.spentText.value"
         :budget-text="budget.hasBudget.value ? formatWon(budget.budget.value ?? 0) : '미정'"
         @manage="router.push('/budget')"
       />
@@ -145,6 +147,7 @@ async function toggleVisited(placeId: string) {
         :places="places"
         :completed="trip.status === 'COMPLETED'"
         :can-mark-visited="canMarkVisited"
+        :spent-unknown="expenseLoad.missing.value"
         @more="router.push('/explore')"
         @detail="router.push({ query: $event })"
         @toggle-visit="toggleVisited"
@@ -153,6 +156,7 @@ async function toggleVisited(placeId: string) {
       <RecentExpenseList
         :rows="recentRows"
         :total="rows.length"
+        :load-failed="expenseLoad.failed.value"
         @all="router.push('/history')"
         @select="router.push({ path: '/record', query: { id: $event } })"
       />
@@ -166,7 +170,7 @@ async function toggleVisited(placeId: string) {
       />
 
       <p class="footnote">
-        EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아닙니다.
+        EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아니에요.
       </p>
     </template>
     <component

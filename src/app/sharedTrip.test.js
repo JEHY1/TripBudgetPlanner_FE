@@ -162,13 +162,18 @@ describe('권한이 바뀌었거나 여행이 사라졌을 때', () => {
     expect(app.root.querySelector('.screen').hasAttribute('inert')).toBe(false)
   })
 
-  it('남은 여행이 없으면 새 여행 화면으로 옮긴다', async () => {
+  it('남은 여행이 없으면 빈 홈으로 옮기고, 이유를 5초 동안 알린다', async () => {
     server.trips = [memberTrip('11')]
-    app = await openApp('/')
+    app = await openApp('/history')
     server.trips = []
+    const timer = vi.spyOn(globalThis, 'setTimeout')
     await useTripStore().refreshTripList()
     await settle()
-    expect(path()).toBe('/trips/new')
+    expect(path()).toBe('/')
+    expect(app.text()).toContain('아직 여행이 없어요')
+    expect(toast()).toContain('‘여행 11’ 여행을 더는 볼 수 없어요.')
+    expect(timer.mock.calls.map(([, delay]) => delay)).toContain(5000)
+    timer.mockRestore()
   })
 
   it('고르려던 여행이 없어졌으면 보던 여행은 그대로 둔다', async () => {
@@ -295,6 +300,21 @@ describe('멤버 화면', () => {
     expect(useTripStore().trips.map((trip) => trip.id)).toEqual(['12'])
   })
 
+  it('마지막 여행에서 나가면 빈 홈에서 나왔다고 알린다', async () => {
+    server.trips = [memberTrip('11')]
+    app = await openApp('/trips/11/members')
+    server.routes['DELETE /trips/11/members/me'] = () => {
+      server.trips = []
+      return noContent()
+    }
+    await press('여행에서 나가기')
+    ;[...app.root.querySelectorAll('[role="dialog"] button')].find((item) => item.textContent === '나가기').click()
+    await settle()
+    expect(path()).toBe('/')
+    expect(app.text()).toContain('아직 여행이 없어요')
+    expect(toast()).toBe('‘여행 11’ 여행에서 나왔어요.')
+  })
+
   it('만든 사람은 멤버를 내보내고, 이미 나간 사람이면 목록만 맞춘다', async () => {
     server.trips = [ownerTrip('11', { memberCount: 3 })]
     server.members['11'] = [member(MINE, 'OWNER', true), member({ userId: '9', nickname: '민수', loginIdMasked: 'ms***' }, 'EDITOR')]
@@ -362,3 +382,34 @@ describe('영수증 삭제와 취소', () => {
   })
 })
 
+describe('여행 전환 시트에서 보던 여행을 지웠을 때', () => {
+  async function removeFirst() {
+    app.root.querySelector('.trips .delete').click()
+    await settle()
+    app.root.querySelector('.confirm .danger').click()
+    await settle()
+    expect(callsOf('DELETE /trips/11')).toHaveLength(1)
+  }
+
+  it('남은 여행이 없으면 빈 홈으로 간다', async () => {
+    server.trips = [ownerTrip('11')]
+    server.routes['DELETE /trips/11'] = () => {
+      server.trips = []
+      return new Response(null, { status: 204 })
+    }
+    app = await openApp('/history?sheet=trips')
+    await removeFirst()
+    expect(path()).toBe('/')
+    expect(app.text()).toContain('아직 여행이 없어요')
+    expect(app.root.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('다른 여행이 남으면 시트를 그대로 둔다', async () => {
+    server.trips = [ownerTrip('11'), ownerTrip('12')]
+    server.routes['DELETE /trips/11'] = () => new Response(null, { status: 204 })
+    app = await openApp('/?sheet=trips')
+    await removeFirst()
+    expect(app.root.querySelectorAll('.trips .trip')).toHaveLength(1)
+    expect(useTripStore().currentId).toBe('12')
+  })
+})

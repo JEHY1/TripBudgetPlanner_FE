@@ -33,12 +33,12 @@ const sessionNotice = computed(() => {
   if (justWithdrawn) return '탈퇴했어요. 계정과 기록을 지웠고 모든 기기에서 로그아웃됐어요.'
   if (justRegistered) return '가입은 완료됐어요. 가입한 로그인 ID로 로그인하면 시작할 수 있어요.'
   if (route.query.session === 'csrf' || auth.initializationError === 'CSRF_VALIDATION_FAILED') {
-    return '세션 요청의 출처를 확인할 수 없습니다. FE origin 허용 설정을 확인해 주세요.'
+    return '세션 요청의 출처를 확인할 수 없어요. FE origin 허용 설정을 확인해 주세요.'
   }
   if (route.query.message === 'logout-unconfirmed') {
-    return '로그아웃 요청을 서버에서 확인하지 못했습니다. 연결 상태를 확인해 주세요.'
+    return '로그아웃 요청을 서버에서 확인하지 못했어요. 연결 상태를 확인해 주세요.'
   }
-  if (route.query.message === 'password-updated') return '비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.'
+  if (route.query.message === 'password-updated') return '비밀번호가 변경됐어요. 새 비밀번호로 로그인해 주세요.'
   if (route.query.session === 'expired') return '로그인이 만료됐어요. 다시 로그인하면 이어서 할 수 있어요.'
   if (auth.initializationError === 'NETWORK_ERROR') return '저장된 세션을 확인할 수 없어요. 서버 연결을 확인해 주세요.'
   if (auth.initializationError) return '저장된 세션을 확인하지 못했어요. 로그인 정보를 입력해 주세요.'
@@ -63,7 +63,7 @@ function lockLogin(seconds: number): string {
     retryAfterSeconds.value = 0
     errorMessage.value = ''
   }, seconds * 1000)
-  return `로그인 시도가 많습니다. ${seconds}초 후 다시 시도해 주세요.`
+  return `로그인 시도가 많아요. ${seconds}초 후 다시 시도해 주세요.`
 }
 
 if (handoff.retryAt && handoff.retryAt > Date.now()) {
@@ -72,11 +72,11 @@ if (handoff.retryAt && handoff.retryAt > Date.now()) {
 
 function messageFor(error: unknown): string {
   if (!(error instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
-  if (error.code === 'LOGIN_ID_ALREADY_EXISTS') return '이미 사용 중인 로그인 ID입니다.'
+  if (error.code === 'LOGIN_ID_ALREADY_EXISTS') return '이미 사용 중인 로그인 ID예요.'
   if (error.code === 'INVALID_CREDENTIALS') return '로그인 ID 또는 비밀번호를 확인해 주세요.'
   if (error.code === 'RATE_LIMITED') return lockLogin(error.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS)
-  if (error.code === 'NETWORK_ERROR') return '인증 서버에 연결할 수 없습니다.'
-  if (error.code === 'CSRF_VALIDATION_FAILED') return '세션을 확인할 수 없습니다. 다시 로그인해 주세요.'
+  if (error.code === 'NETWORK_ERROR') return '인증 서버에 연결할 수 없어요.'
+  if (error.code === 'CSRF_VALIDATION_FAILED') return '세션을 확인할 수 없어요. 다시 로그인해 주세요.'
   return '요청을 완료하지 못했어요. 입력한 정보를 확인해 주세요.'
 }
 
@@ -84,7 +84,7 @@ function validate(): string | null {
   const id = loginId.value.trim()
   if (!id || id.length > 100) return '로그인 ID를 1~100자로 입력해 주세요.'
   if (!password.value || new TextEncoder().encode(password.value).length > 72) {
-    return '비밀번호를 확인해 주세요. UTF-8 기준 72바이트 이하여야 합니다.'
+    return '비밀번호를 확인해 주세요. UTF-8 기준 72바이트 이하여야 해요.'
   }
   if (isRegister.value) {
     if (password.value.length < 8) return '비밀번호는 8자 이상 입력해 주세요.'

@@ -111,7 +111,7 @@ async function switchAccount() {
     <footer v-if="store.preview && !closed && !loadError" class="actions">
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <template v-if="auth.user">
-        <p class="account"><b>{{ auth.user.nickname }}</b> ({{ auth.user.loginId }}) 계정으로 참여합니다</p>
+        <p class="account"><b>{{ auth.user.nickname }}</b> ({{ auth.user.loginId }}) 계정으로 참여해요</p>
         <button type="button" class="primary" :disabled="!!pending" @click="accept">
           {{ pending === 'accept' ? '참여하고 있어요…' : '참여하기' }}
         </button>

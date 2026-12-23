@@ -153,7 +153,7 @@ async function addToTrip() {
   try {
     const savedPlace = await tripStore.addPlace(attractionId, addIdempotency.key, plannedCost.value)
     addIdempotency = null
-    toast.show(`${savedPlace.name}을(를) 내 여행에 담았어요.`)
+    toast.show(`‘${savedPlace.name}’ 장소를 내 여행에 담았어요.`)
     emit('close')
   } catch (cause) {
     // 404 뒤 스토어가 여행 목록을 새로 불러온다. 여행이 남아 있으면 비활성 관광지(D14)다.
@@ -193,7 +193,7 @@ async function addToTrip() {
   <ConfirmSheet
     v-if="confirmingRemove && saved"
     title="내 여행에서 뺄까요?"
-    :subtitle="`‘${saved.name}’이(가) 담은 장소와 예산 배정에서 사라져요.`"
+    :subtitle="`담은 장소와 예산 배정에서 ‘${saved.name}’ 항목이 사라져요.`"
     confirm-label="여행에서 빼기"
     :pending="mutating"
     :error="error"

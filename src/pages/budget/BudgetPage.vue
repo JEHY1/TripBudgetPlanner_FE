@@ -205,7 +205,7 @@ async function reopenTrip() {
 
       <PerformanceAttribution v-if="current.places.some((place) => place.performanceId)" class="attribution" />
       <p class="footnote">
-        항목을 누르면 바로 저장돼요. 전체 예산과 배정 합계가 달라도 괜찮아요. 장소별 예상 비용은 실제 이용요금과 별개인
+        <template v-if="editable">항목을 눌러 금액을 바꾼 뒤 저장을 눌러 주세요. </template>전체 예산과 배정 합계가 달라도 괜찮아요. 장소별 예상 비용은 실제 이용요금과 별개인
         나의 계획이에요.
       </p>
     </div>

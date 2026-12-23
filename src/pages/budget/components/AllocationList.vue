@@ -27,7 +27,7 @@ const emit = defineEmits<{ select: [row: AllocRow] }>()
         <span class="track"><span class="bar" :class="{ over: a.over }" :style="{ width: a.over ? '100%' : a.barW }" /></span>
         <small>{{ a.sub }}</small>
       </span>
-      <AppIcon name="chevronRight" :size="16" :stroke-width="2" color="#b5bdb9" class="chev" />
+      <AppIcon v-if="!readonly" name="chevronRight" :size="16" :stroke-width="2" color="#b5bdb9" class="chev" />
     </button>
   </section>
 </template>
@@ -59,6 +59,7 @@ h2 {
   background: var(--color-surface-sub);
 }
 .row:disabled {
+  padding-right: 20px;
   cursor: default;
 }
 .swatch {

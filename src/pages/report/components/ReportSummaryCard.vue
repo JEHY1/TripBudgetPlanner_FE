@@ -2,6 +2,8 @@
 defineProps<{
   completed: boolean
   initialText: string
+  /** 최초 예산이 있어 비교할 수 있는지. 없으면 "최초 계획 ○○보다"를 쓰지 않는다. */
+  comparable: boolean
   budgetText: string
   spentText: string
   diffText: string
@@ -12,7 +14,7 @@ defineProps<{
 <template>
   <section class="card summary">
     <span class="badge" :class="{ final: completed }">{{ completed ? '최종 결산' : '중간 점검' }}</span>
-    <p class="lead">최초 계획 {{ initialText }}보다</p>
+    <p v-if="comparable" class="lead">최초 계획 {{ initialText }}보다</p>
     <b class="diff" :style="{ color: diffColor }">{{ diffText }}</b>
     <div class="tiles">
       <div class="tile"><span>최초 예산</span><b class="ellipsis">{{ initialText }}</b></div>

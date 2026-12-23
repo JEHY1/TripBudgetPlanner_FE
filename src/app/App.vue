@@ -25,6 +25,11 @@ const showTripGate = computed(
     (trips.loading || !!trips.loadError),
 )
 
+/** 오류 코드 대신 보여 줄, 사용자가 할 일 */
+const loadErrorGuide = computed(() =>
+  trips.loadError === 'NETWORK_ERROR' ? '인터넷 연결을 확인하고 다시 시도해 주세요.' : '잠시 뒤 다시 시도해 주세요.',
+)
+
 async function retryTrips() {
   if (!auth.user) return
   try {
@@ -45,7 +50,7 @@ async function retryTrips() {
     <div v-if="showTripGate" class="trip-gate" role="alert">
       <template v-if="trips.loadError">
         <b>여행 정보를 불러오지 못했어요.</b>
-        <p>{{ trips.loadError }}</p>
+        <p>{{ loadErrorGuide }}</p>
         <button type="button" @click="retryTrips">다시 시도</button>
       </template>
       <p v-else>여행 정보를 불러오는 중이에요.</p>

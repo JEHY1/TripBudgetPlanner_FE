@@ -27,8 +27,8 @@ const messageIsError = ref(false)
 function errorText(error: unknown) {
   if (!(error instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
   if (error.code === 'INVALID_CURRENT_PASSWORD') return '현재 비밀번호를 확인해 주세요.'
-  if (error.code === 'NETWORK_ERROR') return '서버에 연결할 수 없습니다.'
-  if (error.code === 'CSRF_VALIDATION_FAILED') return '요청을 검증할 수 없습니다. 다시 로그인해 주세요.'
+  if (error.code === 'NETWORK_ERROR') return '서버에 연결할 수 없어요.'
+  if (error.code === 'CSRF_VALIDATION_FAILED') return '요청을 검증할 수 없어요. 다시 로그인해 주세요.'
   return '요청을 완료하지 못했어요. 입력한 정보를 확인해 주세요.'
 }
 

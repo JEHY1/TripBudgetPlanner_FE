@@ -24,6 +24,8 @@ const route = useRoute()
 const router = useRouter()
 const tripStore = useTripStore()
 
+/** 여행 목록을 읽었는데 하나도 없는지. 읽지 못했으면 알 수 없으므로 첫 여행으로 보지 않는다. */
+const hasNoTrip = computed(() => tripStore.initialized && tripStore.trips.length === 0)
 const editing = computed(() => typeof route.params.tripId === 'string')
 const editingTrip = computed(() => tripStore.trip)
 // 일정은 시작 뒤에도 바꿀 수 있다(D4). 수정은 이름·지역 → 기간 2단계.
@@ -173,7 +175,7 @@ function errorText(cause: unknown) {
   if (!(cause instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
   switch (cause.code) {
     case 'NETWORK_ERROR':
-      return '서버에 연결할 수 없습니다. 같은 내용으로 다시 시도해 주세요.'
+      return '서버에 연결할 수 없어요. 같은 내용으로 다시 시도해 주세요.'
     case 'VERSION_CONFLICT':
       return '여행 정보가 다른 곳에서 변경됐어요. 최신 정보를 확인한 뒤 다시 저장해 주세요.'
     case 'PRECONDITION_REQUIRED':
@@ -290,9 +292,8 @@ function markBudgetUndecided() {
     </SubPageHeader>
 
     <div v-if="step === 1" class="body">
-      <!-- 여행이 하나도 없으면 새로 만들지 않고 초대에 참여할 수도 있으므로 받은 초대를 여기서도 보여 준다.
-           새로고침하면 여행 목록을 읽기 전이므로 `initialized`는 보지 않는다. -->
-      <ReceivedInvitations v-if="!tripStore.trips.length" />
+      <!-- 여행이 하나도 없으면 새로 만들지 않고 초대에 참여할 수도 있으므로 받은 초대를 여기서도 보여 준다. -->
+      <ReceivedInvitations v-if="hasNoTrip" />
       <h2>어떤 여행을<br />떠나나요?</h2>
       <label class="name-field">
         여행 이름
@@ -325,7 +326,7 @@ function markBudgetUndecided() {
         </p>
       </div>
       <!-- 여행이 하나도 없으면 여행을 정하기 전에 물어볼 수 있게 한다 -->
-      <ChatEntryCard v-if="tripStore.initialized && !tripStore.trips.length" class="chat-entry" />
+      <ChatEntryCard v-if="hasNoTrip" class="chat-entry" />
     </div>
 
     <div v-else-if="step === 2" class="body">
