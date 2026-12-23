@@ -175,7 +175,7 @@ function errorText(cause: unknown) {
   if (!(cause instanceof ApiError)) return '요청을 완료하지 못했어요. 다시 시도해 주세요.'
   switch (cause.code) {
     case 'NETWORK_ERROR':
-      return '서버에 연결할 수 없습니다. 같은 내용으로 다시 시도해 주세요.'
+      return '서버에 연결할 수 없어요. 같은 내용으로 다시 시도해 주세요.'
     case 'VERSION_CONFLICT':
       return '여행 정보가 다른 곳에서 변경됐어요. 최신 정보를 확인한 뒤 다시 저장해 주세요.'
     case 'PRECONDITION_REQUIRED':

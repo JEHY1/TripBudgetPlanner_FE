@@ -180,3 +180,27 @@ describe('리포트의 계획 문구', () => {
     })
   })
 })
+
+describe('말투', () => {
+  it('완료한 여행의 기록 화면과 홈은 ~해요로 말한다', async () => {
+    server.trips = [ownerTrip('11', { status: 'COMPLETED', completedAt: '2020-01-02T00:00:00Z' })]
+    app = await openApp('/record')
+    expect(app.text()).toContain('‘여행 11’ 여행은 완료했어요.')
+    await app.router.push('/')
+    await settle()
+    expect(app.text()).toContain('시연 금액은 실제 관광지 이용요금이 아니에요.')
+  })
+
+  it('화면 문구에 ~합니다와 은(는) 같은 표기가 남지 않는다', () => {
+    const files = import.meta.glob(['/src/**/*.{vue,js,ts}', '!/src/**/*.test.*', '!/src/test/**'], { query: '?raw', import: 'default', eager: true })
+    const found = Object.entries(files).flatMap(([file, source]) =>
+      source
+        .replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|\s)\/\/.*$/gm, '')
+        .split('\n')
+        .filter((line) => /니다|은\(는\)|이\(가\)|을\(를\)/.test(line))
+        .map((line) => `${file}: ${line.trim()}`),
+    )
+    expect(Object.keys(files).length).toBeGreaterThan(100)
+    expect(found).toEqual([])
+  })
+})

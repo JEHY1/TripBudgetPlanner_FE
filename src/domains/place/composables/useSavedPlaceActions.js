@@ -95,12 +95,12 @@ export function useSavedPlaceActions(getSaved, { onRemoved }) {
 
   async function remove() {
     if (!saved.value || mutating.value || completed.value) return
-    const { id, name } = saved.value
+    const { id, name, performanceId } = saved.value
     mutating.value = true
     error.value = null
     try {
       await tripStore.removePlace(id)
-      toast.show(`${name}을(를) 내 여행에서 뺐어요.`)
+      toast.show(`‘${name}’ ${performanceId ? '공연을' : '장소를'} 내 여행에서 뺐어요.`)
       onRemoved()
     } catch (cause) {
       error.value = placeErrorText(cause, '장소를 제거하지 못했어요. 다시 시도해 주세요.')

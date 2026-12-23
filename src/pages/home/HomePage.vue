@@ -170,7 +170,7 @@ async function toggleVisited(placeId: string) {
       />
 
       <p class="footnote">
-        EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아닙니다.
+        EnjoyTrip · 여행은 자유롭게, 소비는 한눈에.<br />시연 금액은 실제 관광지 이용요금이 아니에요.
       </p>
     </template>
     <component

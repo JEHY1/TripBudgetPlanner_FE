@@ -143,7 +143,7 @@ watch(completed, (now) => {
   <ConfirmSheet
     v-if="confirmingRemove && saved"
     title="내 여행에서 뺄까요?"
-    :subtitle="`‘${saved.name}’이(가) 담은 장소와 예산 배정에서 사라져요.`"
+    :subtitle="`담은 장소와 예산 배정에서 ‘${saved.name}’ 항목이 사라져요.`"
     confirm-label="여행에서 빼기"
     :pending="mutating"
     :error="error"

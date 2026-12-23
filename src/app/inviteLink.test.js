@@ -136,7 +136,7 @@ describe('로그인하지 않은 사람', () => {
     await settle()
     await settle()
     expect(path()).toBe('/invite')
-    expect(app.text()).toContain('민호 (minho01) 계정으로 참여합니다')
+    expect(app.text()).toContain('민호 (minho01) 계정으로 참여해요')
     expect(callsOf(accept)).toHaveLength(0)
     await press('참여하기')
     expect(callsOf(accept)).toHaveLength(1)

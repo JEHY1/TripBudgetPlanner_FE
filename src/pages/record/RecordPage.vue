@@ -182,7 +182,7 @@ async function deleteExpense() {
     <template v-if="trip.status === 'COMPLETED'">
       <SubPageHeader title="기록 조회" @back="leave" />
       <div class="read-only">
-        <h2>{{ trip.name }}은(는) 완료된 여행이에요.</h2>
+        <h2>‘{{ trip.name }}’ 여행은 완료했어요.</h2>
         <p>완료한 여행의 소비 기록은 조회만 할 수 있어요.</p>
         <button type="button" @click="router.replace('/history')">내역 보기</button>
         <button type="button" @click="router.replace('/report')">리포트 보기</button>

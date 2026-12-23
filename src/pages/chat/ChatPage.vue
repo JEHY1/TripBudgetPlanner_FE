@@ -183,14 +183,14 @@ async function addPlace(card) {
     tripSheet.value = { card }
     return
   }
-  if (await chat.savePlace(card.attractionId)) toast.show(`${card.name}을(를) 내 여행에 담았어요.`)
+  if (await chat.savePlace(card.attractionId)) toast.show(`‘${card.name}’ 장소를 내 여행에 담았어요.`)
 }
 /** @param {string | null} tripId */
 async function onTripChosen(tripId) {
   const card = tripSheet.value?.card
   tripSheet.value = null
   if (!card) return
-  if (await chat.savePlace(card.attractionId, tripId)) toast.show(`${card.name}을(를) ‘${chat.threadName(tripId)}’에 담았어요.`)
+  if (await chat.savePlace(card.attractionId, tripId)) toast.show(`‘${card.name}’ 장소를 ‘${chat.threadName(tripId)}’에 담았어요.`)
   else if (chat.placeState(card.attractionId).state === 'saved') toast.show('이미 이 여행에 담겨 있는 장소예요.')
 }
 async function retryTrips() {
