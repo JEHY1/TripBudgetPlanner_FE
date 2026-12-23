@@ -8,7 +8,13 @@ import type { SavedPlaceView } from '@/domains/place/composables/useSavedPlaces'
 import { formatMonthDay } from '@/shared/utils/date'
 import { formatNumber, toPercentWidth } from '@/shared/utils/format'
 
-defineProps<{ places: SavedPlaceView[]; completed: boolean; canMarkVisited: boolean }>()
+const props = defineProps<{
+  places: SavedPlaceView[]
+  completed: boolean
+  canMarkVisited: boolean
+  /** 소비 내역을 불러오지 못해 장소마다 쓴 돈을 모르는지 */
+  spentUnknown?: boolean
+}>()
 const emit = defineEmits<{
   more: []
   /** 상세 시트를 여는 주소의 쿼리 */
@@ -22,6 +28,7 @@ function openDetail(place: SavedPlaceView) {
 }
 
 function amountsOf(p: SavedPlaceView) {
+  if (props.spentUnknown) return p.plannedCost !== null ? `예상 비용 ${formatNumber(p.plannedCost)}원` : '예상 비용 미정'
   return p.plannedCost !== null
     ? `${formatNumber(p.spent)} / ${formatNumber(p.plannedCost)}원`
     : `${formatNumber(p.spent)}원 · 예상 비용 미정`
