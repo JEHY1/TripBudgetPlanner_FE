@@ -255,6 +255,7 @@ docker buildx build --platform linux/arm64 --load -t tripbudgetplanner-fe:local 
 ## 문서
 
 - [요구사항 명세서](docs/요구사항_명세서.md)
+- [화면 설계서](docs/화면_설계서.md) ([PDF](docs/화면_설계서.pdf))
 - [API 명세 초안](docs/API_명세_초안.md)
 - [FE 인증 연동 가이드](docs/FE_인증_연동_가이드.md)
 - [FE·BE API 계약: 영수증, 알림, 멱등성](docs/FE_BE_API_계약_영수증_알림_멱등성_명세.md)
