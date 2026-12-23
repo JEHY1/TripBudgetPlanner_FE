@@ -112,6 +112,7 @@ async function setCompleted(completed: boolean) {
     <ReportSummaryCard
       :completed="trip.status === 'COMPLETED'"
       :initial-text="initialBudget !== null ? formatWon(initialBudget) : '미정'"
+      :comparable="initialBudgetDiff !== null"
       :budget-text="currentBudget !== null ? formatWon(currentBudget) : '미정'"
       :spent-text="formatWon(spent)"
       :diff-text="diff.text"
