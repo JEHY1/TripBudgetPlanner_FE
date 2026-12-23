@@ -113,7 +113,7 @@ const sheet = computed(() => {
         const name = trip.value?.name
         await memberStore.leave(tripId)
         toast.show(`‘${name}’ 여행에서 나왔어요.`)
-        await router.replace(tripStore.trips.length ? { name: 'home' } : { name: 'new-trip' })
+        await router.replace({ name: 'home' })
       },
     }
   }

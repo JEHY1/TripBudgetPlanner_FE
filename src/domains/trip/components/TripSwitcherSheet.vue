@@ -8,7 +8,13 @@ import { isTripOwner, isTripShared, OWNER_ONLY_MESSAGE, type Trip } from '../typ
 import { formatMonthDayWithWeekday, todaySeoulISO } from '@/shared/utils/date'
 import { ApiError } from '@/shared/api/client'
 
-const emit = defineEmits<{ close: []; create: []; edit: [tripId: string] }>()
+const emit = defineEmits<{
+  close: []
+  create: []
+  edit: [tripId: string]
+  /** 마지막 여행을 지워 남은 여행이 없다 */
+  emptied: []
+}>()
 const tripStore = useTripStore()
 const { trips, trip: currentTrip } = storeToRefs(tripStore)
 const pendingId = ref<string | null>(null)
@@ -42,7 +48,7 @@ async function remove(id: string) {
   try {
     await tripStore.deleteTrip(id)
     confirmDeleteId.value = null
-    if (trips.value.length === 0) emit('create')
+    if (trips.value.length === 0) emit('emptied')
   } catch (cause) {
     error.value = deleteErrorText(cause)
   } finally {
